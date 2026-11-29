@@ -101,6 +101,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -2575,6 +2576,9 @@ private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onD
     val devicesList = remember { mutableStateListOf<ScannedDevice>() }
     var isScanning by remember { mutableStateOf(false) }
     var applyFilter by remember { mutableStateOf(true) }
+    // The ScanCallback is remembered, so read the latest switch value instead of capturing
+    // the initial value (otherwise turning the filter off keeps filtering with the old value).
+    val currentApplyFilter by rememberUpdatedState(applyFilter)
     val targetServiceUuid = if (deviceConfig.source == Source.gatt_notify) deviceConfig.gatt?.serviceUuid else if (deviceConfig.source == Source.obd) deviceConfig.obd?.serviceUuid else null
     val scanCallback = remember {
         object : ScanCallback() {
@@ -2586,25 +2590,44 @@ private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onD
                 val name = result.device.name ?: context.getString(R.string.unknown_device)
                 val address = result.device.address
                 val rssi = result.rssi
-                val uuids = result.scanRecord?.serviceUuids?.map { it.uuid.toString().uppercase() } ?: emptyList()
-                val matchesFilter = !applyFilter || BindScanFilter.matches(
-                    deviceConfig, address, name, uuids,
-                    manufacturerPayload = { id -> result.scanRecord?.getManufacturerSpecificData(id) },
+                val scanRecord = result.scanRecord
+                val advertisedServiceUuids = buildList {
+                    scanRecord?.serviceUuids?.forEach { add(it.uuid.toString().uppercase()) }
+                    // Tuya FD50 devices can put the UUID in Service Data without listing it
+                    // separately in the service-UUID AD structure. Include those UUID keys too.
+                    scanRecord?.serviceData?.keys?.forEach { add(it.uuid.toString().uppercase()) }
+                }
+                val matchesFilter = !currentApplyFilter || BindScanFilter.matches(
+                    deviceConfig, address, name, advertisedServiceUuids,
+                    manufacturerPayload = { id -> scanRecord?.getManufacturerSpecificData(id) },
                 )
                 if (matchesFilter) {
                     val existingIndex = devicesList.indexOfFirst { it.address == address }
                     if (existingIndex != -1) devicesList[existingIndex] = ScannedDevice(name, address, rssi) else devicesList.add(ScannedDevice(name, address, rssi))
                 }
             }
+
+            override fun onScanFailed(errorCode: Int) {
+                isScanning = false
+                Toast.makeText(context, "BLE scan failed (error $errorCode)", Toast.LENGTH_LONG).show()
+            }
         }
     }
     LaunchedEffect(applyFilter) {
         if (scanner != null && ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED) {
             if (adapter.isEnabled) {
+                // Toggling the filter restarts this scan session with the same callback.
+                runCatching { scanner.stopScan(scanCallback) }
                 devicesList.clear()
                 isScanning = true
-                scanner.startScan(scanCallback)
+                runCatching { scanner.startScan(scanCallback) }
+                    .onFailure {
+                        isScanning = false
+                        Toast.makeText(context, "BLE scan failed: ${it.message}", Toast.LENGTH_LONG).show()
+                    }
             } else Toast.makeText(context, context.getString(R.string.enable_bluetooth_toast), Toast.LENGTH_SHORT).show()
+        } else {
+            isScanning = false
         }
     }
     DisposableEffect(Unit) { onDispose { if (scanner != null && ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED) scanner.stopScan(scanCallback) } }
