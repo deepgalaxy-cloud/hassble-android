@@ -7,6 +7,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.security.MessageDigest
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.runBlocking
 
 class TuyaBleV4CodecTest {
     @Test
@@ -96,6 +99,86 @@ class TuyaBleV4CodecTest {
         )
         val parsed = TuyaBleV4Codec.parseDpReport(TuyaBleV4Codec.CMD_DP_REPORT_V4, data)
         assertEquals(-10L, parsed[5]!!.value)
+    }
+
+    @Test
+    fun \`client performs device info pair and state query then returns DP values\`() = runBlocking {
+        val config = TuyaBleV4Config(
+            localKey = "1234567890123456",
+            uuid = "abcdefghijklmnop",
+            pair = true,
+        )
+        val sessionRandom = byteArrayOf(10, 11, 12, 13, 14, 15)
+        val loginKey = TuyaBleV4Codec.deriveLoginKey(config.localKey)
+        val sessionKey = TuyaBleV4Codec.deriveSessionKey(config.localKey, sessionRandom)
+        val fake = TuyaFakeSession(loginKey, sessionKey, sessionRandom)
+
+        val values = TuyaBleV4Client().read(
+            session = fake,
+            config = config,
+            responseTimeoutMs = 1_000,
+            reportTimeoutMs = 100,
+        )
+
+        assertEquals(62L, values[3])
+        assertEquals(listOf(0x0000, 0x0001, 0x0003, 0x8006), fake.seenCommands)
+    }
+
+    private class TuyaFakeSession(
+        private val loginKey: ByteArray,
+        private val sessionKey: ByteArray,
+        private val sessionRandom: ByteArray,
+    ) : GattPollSession {
+        private val notifications = MutableSharedFlow<ByteArray>(extraBufferCapacity = 64)
+        private val assembler = TuyaBleV4Codec.FragmentAssembler()
+        val seenCommands = mutableListOf<Int>()
+
+        override suspend fun notifications(): Flow<ByteArray> = notifications
+
+        override suspend fun write(bytes: ByteArray, withResponse: Boolean) {
+            val envelope = assembler.add(bytes) ?: return
+            val frame = TuyaBleV4Codec.decryptEnvelope(envelope, loginKey, sessionKey)
+            seenCommands += frame.command
+            val (command, responseData, key, flag) = when (frame.command) {
+                TuyaBleV4Codec.CMD_DEVICE_INFO -> {
+                    val data = ByteArray(96).apply {
+                        this[2] = 4
+                        this[3] = 2
+                        this[5] = 1
+                        sessionRandom.copyInto(this, 6)
+                    }
+                    Quad(frame.command, data, loginKey, TuyaBleV4Codec.SECURITY_LOGIN_KEY)
+                }
+                TuyaBleV4Codec.CMD_PAIR ->
+                    Quad(frame.command, byteArrayOf(2), sessionKey, TuyaBleV4Codec.SECURITY_SESSION_KEY)
+                TuyaBleV4Codec.CMD_STATE_QUERY -> {
+                    val report = byteArrayOf(
+                        0, 0, 0, 1, 0, 0, 0,
+                        3, 2, 0, 4, 0, 0, 0, 62,
+                    )
+                    Quad(TuyaBleV4Codec.CMD_DP_REPORT_V4, report, sessionKey, TuyaBleV4Codec.SECURITY_SESSION_KEY)
+                }
+                else -> return
+            }
+            val packets = TuyaBleV4Codec.buildCommandPackets(
+                command = command,
+                data = responseData,
+                key = key,
+                securityFlag = flag,
+                sendSequence = 100L + seenCommands.size,
+                ackSequence = frame.sendSequence,
+            )
+            packets.forEach { notifications.emit(it) }
+        }
+
+        override fun close() = Unit
+
+        private data class Quad(
+            val command: Int,
+            val data: ByteArray,
+            val key: ByteArray,
+            val flag: Int,
+        )
     }
 
     private fun reassemble(packets: List<ByteArray>): ByteArray {
