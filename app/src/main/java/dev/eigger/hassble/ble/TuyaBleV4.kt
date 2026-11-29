@@ -399,7 +399,7 @@ class TuyaBleV4Client(
             }
 
         suspend fun handleTimeRequest(frame: TuyaBleFrame) {
-            val offsetHours = (TimeZone.getDefault().rawOffset / 3_600_000).coerceIn(-12, 14)
+            val offsetHours = (TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 3_600_000).coerceIn(-12, 14)
             val data = when (frame.command) {
                 TuyaBleV4Codec.CMD_TIME1_REQUEST -> {
                     System.currentTimeMillis().toString().toByteArray(Charsets.US_ASCII) +
@@ -414,7 +414,7 @@ class TuyaBleV4Client(
                         cal.get(Calendar.HOUR_OF_DAY).toByte(),
                         cal.get(Calendar.MINUTE).toByte(),
                         cal.get(Calendar.SECOND).toByte(),
-                        (cal.get(Calendar.DAY_OF_WEEK) - 1).toByte(),
+                        ((cal.get(Calendar.DAY_OF_WEEK) + 5) % 7).toByte(),
                         (offsetHours shr 8).toByte(),
                         offsetHours.toByte(),
                     )
