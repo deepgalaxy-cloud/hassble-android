@@ -18,7 +18,10 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import dev.eigger.hassble.net.HaRemoveMode
 
-val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "hassble_settings")
+val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "hassble_settings",
+    produceMigrations = { listOf(CredentialEncryptionMigration()) },
+)
 
 class HassSettingsRepository(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -67,11 +70,11 @@ class HassSettingsRepository(private val context: Context) {
     }
 
     val haToken: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_HA_TOKEN] ?: ""
+        prefs[KEY_HA_TOKEN]?.let { CredentialCipher.decrypt(it, KEY_HA_TOKEN.name) } ?: ""
     }
 
     val haRefreshToken: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_HA_REFRESH_TOKEN] ?: ""
+        prefs[KEY_HA_REFRESH_TOKEN]?.let { CredentialCipher.decrypt(it, KEY_HA_REFRESH_TOKEN.name) } ?: ""
     }
 
     val haAuthState: Flow<String> = context.dataStore.data.map { prefs ->
@@ -87,7 +90,7 @@ class HassSettingsRepository(private val context: Context) {
     }
 
     val gitToken: Flow<String?> = context.dataStore.data.map { prefs ->
-        prefs[KEY_GIT_TOKEN]
+        prefs[KEY_GIT_TOKEN]?.let { CredentialCipher.decrypt(it, KEY_GIT_TOKEN.name) }
     }
 
     val boundDevices: Flow<Map<String, String>> = context.dataStore.data.map { prefs ->
@@ -255,13 +258,13 @@ class HassSettingsRepository(private val context: Context) {
     suspend fun saveHaSettings(url: String, token: String) {
         context.dataStore.edit { prefs ->
             prefs[KEY_HA_URL] = url
-            prefs[KEY_HA_TOKEN] = token
+            prefs[KEY_HA_TOKEN] = CredentialCipher.encrypt(token, KEY_HA_TOKEN.name)
         }
     }
 
     suspend fun saveHaRefreshToken(token: String) {
         context.dataStore.edit { prefs ->
-            prefs[KEY_HA_REFRESH_TOKEN] = token
+            prefs[KEY_HA_REFRESH_TOKEN] = CredentialCipher.encrypt(token, KEY_HA_REFRESH_TOKEN.name)
         }
     }
 
@@ -305,7 +308,7 @@ class HassSettingsRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[KEY_GIT_URL] = url
             if (token != null) {
-                prefs[KEY_GIT_TOKEN] = token
+                prefs[KEY_GIT_TOKEN] = CredentialCipher.encrypt(token, KEY_GIT_TOKEN.name)
             } else {
                 prefs.remove(KEY_GIT_TOKEN)
             }
