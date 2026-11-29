@@ -109,8 +109,8 @@ object ConfigValidator {
             if (tuya.pair) {
                 if (tuya.uuid?.length != 16 || tuya.uuid.any { it.code !in 0x20..0x7E })
                     err("tuya_ble_v4.uuid", "uuid must be 16 printable ASCII characters when pair=true")
-                if (tuya.deviceId?.length != 16 || tuya.deviceId.any { it.code !in 0x20..0x7E })
-                    err("tuya_ble_v4.device_id", "device_id must be 16 printable ASCII characters when pair=true")
+                if (tuya.deviceId != null && (tuya.deviceId.length > 22 || tuya.deviceId.any { it.code !in 0x20..0x7E }))
+                    err("tuya_ble_v4.device_id", "device_id, when supplied, must be at most 22 printable ASCII characters")
             }
             if (tuya.appDataLength != 20)
                 err("tuya_ble_v4.app_data_length", "app_data_length must be 20 (the Tuya SDK default/max for this profile)")
