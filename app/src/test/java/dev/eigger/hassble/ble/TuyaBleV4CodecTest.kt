@@ -158,6 +158,46 @@ class TuyaBleV4CodecTest {
     }
 
     @Test
+    fun `v4 DP acknowledgement echoes seven-byte header and success status`() {
+        val reportHeader = byteArrayOf(0, 0, 0, 1, 2, 0, 3)
+        val ack = TuyaBleV4Codec.buildDpReportAck(
+            TuyaBleV4Codec.CMD_DP_REPORT_V4,
+            reportHeader + byteArrayOf(3, 2, 0, 1, 62),
+        )
+        assertArrayEquals(reportHeader + byteArrayOf(0), ack)
+    }
+
+    @Test
+    fun `v4 DP acknowledgement is omitted when report requests no response`() {
+        val reportHeader = byteArrayOf(0, 0, 0, 1, 2, 0x80.toByte(), 3)
+        assertEquals(
+            null,
+            TuyaBleV4Codec.buildDpReportAck(
+                TuyaBleV4Codec.CMD_DP_REPORT_V4,
+                reportHeader + byteArrayOf(3, 2, 0, 1, 62),
+            ),
+        )
+    }
+
+    @Test
+    fun `legacy DP acknowledgements contain success status and signed header`() {
+        assertArrayEquals(
+            byteArrayOf(0),
+            TuyaBleV4Codec.buildDpReportAck(
+                TuyaBleV4Codec.CMD_DP_REPORT_V3,
+                byteArrayOf(3, 2, 1, 62),
+            ),
+        )
+        assertArrayEquals(
+            byteArrayOf(0, 7, 1, 0),
+            TuyaBleV4Codec.buildDpReportAck(
+                TuyaBleV4Codec.CMD_DP_REPORT_SIGNED_V3,
+                byteArrayOf(0, 7, 1, 5, 2, 1, 62),
+            ),
+        )
+    }
+
+    @Test
     fun `negative signed value datapoint is preserved`() {
         val data = byteArrayOf(
             0, 0, 0, 1, 0, 0, 0,
@@ -188,6 +228,10 @@ class TuyaBleV4CodecTest {
 
         assertEquals(62L, values[3])
         assertEquals(listOf(0x0000, 0x0001, 0x0003, 0x8006), fake.seenCommands)
+        assertArrayEquals(
+            byteArrayOf(0, 0, 0, 1, 0, 0, 0, 0),
+            fake.dpReportAcknowledgements.single(),
+        )
     }
 
     private class TuyaFakeSession(
@@ -198,6 +242,7 @@ class TuyaBleV4CodecTest {
         private val notifications = MutableSharedFlow<ByteArray>(extraBufferCapacity = 64)
         private val assembler = TuyaBleV4Codec.FragmentAssembler()
         val seenCommands = mutableListOf<Int>()
+        val dpReportAcknowledgements = mutableListOf<ByteArray>()
 
         override suspend fun notifications(): Flow<ByteArray> = notifications
 
@@ -223,6 +268,10 @@ class TuyaBleV4CodecTest {
                         3, 2, 0, 4, 0, 0, 0, 62,
                     )
                     Quad(TuyaBleV4Codec.CMD_DP_REPORT_V4, report, sessionKey, TuyaBleV4Codec.SECURITY_SESSION_KEY)
+                }
+                TuyaBleV4Codec.CMD_DP_REPORT_V4 -> {
+                    dpReportAcknowledgements += frame.data
+                    return
                 }
                 else -> return
             }
