@@ -97,6 +97,10 @@ object ConfigValidator {
         if (tuya != null) {
             if (device.source != Source.gatt_notify)
                 err("tuya_ble_v4", "tuya_ble_v4 is only supported with source: gatt_notify")
+            if (g.encryption != null || g.poll != null)
+                err("tuya_ble_v4", "do not combine tuya_ble_v4 with generic gatt.encryption or gatt.poll")
+            if (device.controls.isNotEmpty())
+                err("tuya_ble_v4", "generic GATT controls are not supported by the Tuya BLE v4 client yet")
             if (!g.serviceUuid.equals("FD50", ignoreCase = true) &&
                 !g.serviceUuid.equals(TUYA_BLE_V4_SERVICE_UUID, ignoreCase = true))
                 err("service_uuid", "Tuya BLE v4 requires service_uuid FD50")
