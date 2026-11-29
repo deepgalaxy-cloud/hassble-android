@@ -1,11 +1,11 @@
-private const val TuyaBleV4ServiceUuid = "0000FD50-0000-1000-8000-00805F9B34FB"
-private const val TuyaBleV4NotifyUuid = "00000002-0000-1001-8001-00805F9B07D0"
-private const val TuyaBleV4WriteUuid = "00000001-0000-1001-8001-00805F9B07D0"
-
 package dev.eigger.hassble.config
 
 import dev.eigger.hassble.ble.AdvertisePayload
 import dev.eigger.hassble.ble.GattCrypto
+
+private const val TUYA_BLE_V4_SERVICE_UUID = "0000FD50-0000-1000-8000-00805F9B34FB"
+private const val TUYA_BLE_V4_NOTIFY_UUID = "00000002-0000-1001-8001-00805F9B07D0"
+private const val TUYA_BLE_V4_WRITE_UUID = "00000001-0000-1001-8001-00805F9B07D0"
 
 enum class ValidationLevel { WARNING, ERROR }
 
@@ -98,11 +98,11 @@ object ConfigValidator {
             if (device.source != Source.gatt_notify)
                 err("tuya_ble_v4", "tuya_ble_v4 is only supported with source: gatt_notify")
             if (!g.serviceUuid.equals("FD50", ignoreCase = true) &&
-                !g.serviceUuid.equals(TuyaBleV4ServiceUuid, ignoreCase = true))
+                !g.serviceUuid.equals(TUYA_BLE_V4_SERVICE_UUID, ignoreCase = true))
                 err("service_uuid", "Tuya BLE v4 requires service_uuid FD50")
-            if (!g.notifyCharUuid.equals(TuyaBleV4NotifyUuid, ignoreCase = true))
+            if (!g.notifyCharUuid.equals(TUYA_BLE_V4_NOTIFY_UUID, ignoreCase = true))
                 err("notify_char_uuid", "Tuya BLE v4 requires notify characteristic 00000002-0000-1001-8001-00805F9B07D0")
-            if (!g.writeCharUuid.equals(TuyaBleV4WriteUuid, ignoreCase = true))
+            if (!g.writeCharUuid.equals(TUYA_BLE_V4_WRITE_UUID, ignoreCase = true))
                 err("write_char_uuid", "Tuya BLE v4 requires write characteristic 00000001-0000-1001-8001-00805F9B07D0")
             if (tuya.localKey.length != 16 || !tuya.localKey.all { it.code in 0x20..0x7E })
                 err("tuya_ble_v4.local_key", "local_key must be 16 printable ASCII characters")
@@ -112,7 +112,7 @@ object ConfigValidator {
                 if (tuya.deviceId?.length != 16 || tuya.deviceId.any { it.code !in 0x20..0x7E })
                     err("tuya_ble_v4.device_id", "device_id must be 16 printable ASCII characters when pair=true")
             }
-            if (tuya.appDataLength !in 20..20)
+            if (tuya.appDataLength != 20)
                 err("tuya_ble_v4.app_data_length", "app_data_length must be 20 (the Tuya SDK default/max for this profile)")
             for ((field, value) in listOf(
                 "interval" to tuya.interval,
