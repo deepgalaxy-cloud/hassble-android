@@ -7,6 +7,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.security.MessageDigest
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.runBlocking
@@ -235,6 +237,44 @@ class TuyaBleV4CodecTest {
     }
 
     @Test
+    fun `client waits for notification subscription before first Tuya write`() = runBlocking {
+        val config = TuyaBleV4Config(
+            localKey = "1234567890123456",
+            uuid = "abcdefghijklmnop",
+            pair = true,
+        )
+        val sessionRandom = byteArrayOf(10, 11, 12, 13, 14, 15)
+        val loginKey = TuyaBleV4Codec.deriveLoginKey(config.localKey)
+        val sessionKey = TuyaBleV4Codec.deriveSessionKey(config.localKey, sessionRandom)
+        val setupStarted = CompletableDeferred<Unit>()
+        val enableNotifications = CompletableDeferred<Unit>()
+        val fake = TuyaFakeSession(
+            loginKey,
+            sessionKey,
+            sessionRandom,
+            notificationSetupGate = enableNotifications,
+            notificationSetupStarted = setupStarted,
+        )
+
+        val result = async {
+            TuyaBleV4Client().read(
+                session = fake,
+                config = config,
+                responseTimeoutMs = 1_000,
+                reportTimeoutMs = 100,
+            )
+        }
+
+        setupStarted.await()
+        assertTrue("DEVICE_INFO must not be sent before CCCD setup completes", fake.seenCommands.isEmpty())
+        enableNotifications.complete(Unit)
+
+        val values = result.await()
+        assertEquals(62L, values[3])
+        assertEquals(0x0000, fake.seenCommands.first())
+    }
+
+    @Test
     fun `client retries state query when first query produces no datapoint report`() = runBlocking {
         val config = TuyaBleV4Config(
             localKey = "1234567890123456",
@@ -262,15 +302,24 @@ class TuyaBleV4CodecTest {
         private val sessionKey: ByteArray,
         private val sessionRandom: ByteArray,
         private val stateQueryReportAfter: Int = 1,
+        private val notificationSetupGate: CompletableDeferred<Unit>? = null,
+        private val notificationSetupStarted: CompletableDeferred<Unit>? = null,
     ) : GattPollSession {
         private val notifications = MutableSharedFlow<ByteArray>(extraBufferCapacity = 64)
         private val assembler = TuyaBleV4Codec.FragmentAssembler()
+        private var notificationSetupComplete = false
         val seenCommands = mutableListOf<Int>()
         val dpReportAcknowledgements = mutableListOf<ByteArray>()
 
-        override suspend fun notifications(): Flow<ByteArray> = notifications
+        override suspend fun notifications(): Flow<ByteArray> {
+            notificationSetupStarted?.complete(Unit)
+            notificationSetupGate?.await()
+            notificationSetupComplete = true
+            return notifications
+        }
 
         override suspend fun write(bytes: ByteArray, withResponse: Boolean) {
+            check(notificationSetupComplete) { "GATT write happened before notification subscription completed" }
             val envelope = assembler.add(bytes) ?: return
             val frame = TuyaBleV4Codec.decryptEnvelope(envelope, loginKey, sessionKey)
             seenCommands += frame.command
