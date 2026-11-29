@@ -44,6 +44,10 @@ object TuyaBleV4Codec {
     const val CMD_DEVICE_INFO = 0x0000
     const val CMD_PAIR = 0x0001
     const val CMD_STATE_QUERY = 0x0003
+    const val CMD_DP_REPORT_V3 = 0x8001
+    const val CMD_DP_REPORT_TIME_V3 = 0x8003
+    const val CMD_DP_REPORT_SIGNED_V3 = 0x8004
+    const val CMD_DP_REPORT_SIGNED_TIME_V3 = 0x8005
     const val CMD_DP_REPORT_V4 = 0x8006
     const val CMD_DP_REPORT_TIME_V4 = 0x8007
     const val CMD_TIME1_REQUEST = 0x8011
@@ -220,6 +224,62 @@ object TuyaBleV4Codec {
         return result
     }
 
+    /**
+     * Legacy Tuya DP notifications used by some v4.2 devices. The 0x8001/0x8003
+     * variants use one-byte KLV lengths; 0x8004/0x8005 prepend sequence + flags.
+     */
+    fun parseLegacyDpReport(command: Int, data: ByteArray): Map<Int, TuyaBleDataPoint> {
+        var offset = when (command) {
+            CMD_DP_REPORT_V3 -> 0
+            CMD_DP_REPORT_TIME_V3 -> skipLegacyTimestamp(data, 0)
+            CMD_DP_REPORT_SIGNED_V3 -> 3
+            CMD_DP_REPORT_SIGNED_TIME_V3 -> skipLegacyTimestamp(data, 3)
+            else -> throw IllegalArgumentException("Not a legacy Tuya DP report")
+        }
+        require(offset <= data.size) { "Tuya legacy DP report header is truncated" }
+
+        val result = linkedMapOf<Int, TuyaBleDataPoint>()
+        while (offset < data.size) {
+            require(offset + 3 <= data.size) { "Incomplete legacy Tuya DP KLV header" }
+            val id = data[offset].toInt() and 0xFF
+            val type = data[offset + 1].toInt() and 0xFF
+            val length = data[offset + 2].toInt() and 0xFF
+            offset += 3
+            require(type in 0..5) { "Unknown legacy Tuya DP type " + type }
+            require(offset + length <= data.size) { "Legacy Tuya DP value is truncated" }
+            val raw = data.copyOfRange(offset, offset + length)
+            offset += length
+            val value: Any = when (type) {
+                0, 5 -> raw.joinToString("") { "%02X".format(it.toInt() and 0xFF) }
+                1 -> raw.any { it.toInt() != 0 }
+                2 -> {
+                    require(raw.isNotEmpty() && raw.size <= 8) { "Invalid legacy VALUE DP length" }
+                    BigInteger(raw).toLong()
+                }
+                3 -> String(raw, Charsets.UTF_8).trimEnd('\u0000')
+                4 -> {
+                    require(raw.isNotEmpty() && raw.size <= 8) { "Invalid legacy ENUM DP length" }
+                    BigInteger(1, raw).toLong()
+                }
+                else -> error("Unsupported legacy Tuya DP type")
+            }
+            result[id] = TuyaBleDataPoint(type, value)
+        }
+        return result
+    }
+
+    private fun skipLegacyTimestamp(data: ByteArray, offset: Int): Int {
+        require(offset < data.size) { "Missing legacy Tuya timestamp type" }
+        val timestampType = data[offset].toInt() and 0xFF
+        val end = when (timestampType) {
+            0 -> offset + 14 // type byte + 13 ASCII timestamp bytes
+            1 -> offset + 5  // type byte + four-byte timestamp
+            else -> throw IllegalArgumentException("Unknown legacy Tuya timestamp type " + timestampType)
+        }
+        require(end <= data.size) { "Legacy Tuya timestamp is truncated" }
+        return end
+    }
+
     fun crc16Modbus(data: ByteArray): Int {
         var crc = 0xFFFF
         data.forEach { byte ->
@@ -385,20 +445,15 @@ class TuyaBleV4Client(
             return sequence
         }
 
-        suspend fun awaitResponse(command: Int, requestSequence: Long): TuyaBleFrame =
-            withTimeout(responseTimeoutMs) {
-                while (true) {
-                    val packet = incoming.receive()
-                    val envelope = assembler.add(packet) ?: continue
-                    val frame = TuyaBleV4Codec.decryptEnvelope(envelope, loginKey, sessionKey)
-                    if (frame.command == command && frame.ackSequence == requestSequence) return@withTimeout frame
-                    log("Tuya RX ignored command=0x" + frame.command.toString(16) +
-                        " ack=" + frame.ackSequence + " while waiting for " + requestSequence)
-                }
-                error("unreachable")
-            }
+        val datapoints = linkedMapOf<Int, TuyaBleDataPoint>()
+        var gotFirstReport = false
 
         suspend fun handleTimeRequest(frame: TuyaBleFrame) {
+            val key = sessionKey
+            if (key == null) {
+                log("Tuya time request arrived before session key was established")
+                return
+            }
             val offsetHours = (TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 3_600_000).coerceIn(-12, 14)
             val data = when (frame.command) {
                 TuyaBleV4Codec.CMD_TIME1_REQUEST -> {
@@ -424,11 +479,99 @@ class TuyaBleV4Client(
             send(
                 frame.command,
                 data,
-                requireNotNull(sessionKey) { "Tuya session key missing for time response" },
+                key,
                 TuyaBleV4Codec.SECURITY_SESSION_KEY,
                 frame.sendSequence,
             )
         }
+
+        suspend fun handleDpReport(frame: TuyaBleFrame) {
+            val isV4 = frame.command == TuyaBleV4Codec.CMD_DP_REPORT_V4 ||
+                frame.command == TuyaBleV4Codec.CMD_DP_REPORT_TIME_V4
+            val parsed = if (isV4) {
+                TuyaBleV4Codec.parseDpReport(frame.command, frame.data)
+            } else {
+                TuyaBleV4Codec.parseLegacyDpReport(frame.command, frame.data)
+            }
+            if (parsed.isNotEmpty()) {
+                datapoints.putAll(parsed)
+                gotFirstReport = true
+                log("Tuya DP report command=0x" + frame.command.toString(16) +
+                    " ids=" + parsed.keys.sorted().joinToString(","))
+            } else {
+                log("Tuya DP report command=0x" + frame.command.toString(16) + " contained no datapoints")
+            }
+
+            val ackData = when (frame.command) {
+                TuyaBleV4Codec.CMD_DP_REPORT_SIGNED_V3,
+                TuyaBleV4Codec.CMD_DP_REPORT_SIGNED_TIME_V3 -> {
+                    require(frame.data.size >= 3) { "Signed Tuya DP report header is truncated" }
+                    frame.data.copyOfRange(0, 3) + byteArrayOf(0)
+                }
+                else -> byteArrayOf()
+            }
+            val key = requireNotNull(sessionKey) { "Tuya session key missing for DP acknowledgement" }
+            send(
+                command = frame.command,
+                data = ackData,
+                key = key,
+                securityFlag = TuyaBleV4Codec.SECURITY_SESSION_KEY,
+                ackSequence = frame.sendSequence,
+            )
+        }
+
+        suspend fun handleUnsolicitedFrame(frame: TuyaBleFrame) {
+            when (frame.command) {
+                TuyaBleV4Codec.CMD_DP_REPORT_V3,
+                TuyaBleV4Codec.CMD_DP_REPORT_TIME_V3,
+                TuyaBleV4Codec.CMD_DP_REPORT_SIGNED_V3,
+                TuyaBleV4Codec.CMD_DP_REPORT_SIGNED_TIME_V3,
+                TuyaBleV4Codec.CMD_DP_REPORT_V4,
+                TuyaBleV4Codec.CMD_DP_REPORT_TIME_V4 -> handleDpReport(frame)
+                TuyaBleV4Codec.CMD_TIME1_REQUEST,
+                TuyaBleV4Codec.CMD_TIME2_REQUEST -> handleTimeRequest(frame)
+                TuyaBleV4Codec.CMD_STATE_QUERY -> {
+                    val status = frame.data.firstOrNull()?.toInt()?.and(0xFF)
+                    log("Tuya STATE_QUERY acknowledgement status=" + (status?.toString() ?: "missing"))
+                }
+                else -> log(
+                    "Tuya RX command=0x" + frame.command.toString(16) +
+                        " ack=" + frame.ackSequence + " data=" + frame.data.size + " bytes",
+                )
+            }
+        }
+
+        suspend fun nextFrame(): TuyaBleFrame {
+            while (true) {
+                val packet = incoming.receive()
+                val envelope = try {
+                    assembler.add(packet)
+                } catch (e: Exception) {
+                    assembler.reset()
+                    log("Tuya RX fragment discarded: " + e.message)
+                    null
+                } ?: continue
+                val frame = try {
+                    TuyaBleV4Codec.decryptEnvelope(envelope, loginKey, sessionKey)
+                } catch (e: Exception) {
+                    log("Tuya RX discarded: " + e.message)
+                    continue
+                }
+                return frame
+            }
+        }
+
+        suspend fun awaitResponse(command: Int, requestSequence: Long): TuyaBleFrame =
+            withTimeout(responseTimeoutMs) {
+                while (true) {
+                    val frame = nextFrame()
+                    if (frame.command == command && frame.ackSequence == requestSequence) return@withTimeout frame
+                    handleUnsolicitedFrame(frame)
+                    log("Tuya RX unrelated command=0x" + frame.command.toString(16) +
+                        " ack=" + frame.ackSequence + " while waiting for " + requestSequence)
+                }
+                error("unreachable")
+            }
 
         try {
             val infoSequence = send(
@@ -481,40 +624,13 @@ class TuyaBleV4Client(
             )
             log("Tuya STATE_QUERY sent; waiting for DP reports")
 
-            val datapoints = linkedMapOf<Int, TuyaBleDataPoint>()
             val deadline = System.currentTimeMillis() + reportTimeoutMs
-            var gotFirstReport = false
             while (true) {
                 val remaining = deadline - System.currentTimeMillis()
                 if (remaining <= 0) break
                 val waitMs = if (gotFirstReport) minOf(1_500L, remaining) else remaining
-                val packet = withTimeoutOrNull(waitMs) { incoming.receive() } ?: break
-                val envelope = assembler.add(packet) ?: continue
-                val frame = try {
-                    TuyaBleV4Codec.decryptEnvelope(envelope, loginKey, sessionKey)
-                } catch (e: Exception) {
-                    log("Tuya RX discarded: " + e.message)
-                    continue
-                }
-                when (frame.command) {
-                    TuyaBleV4Codec.CMD_DP_REPORT_V4,
-                    TuyaBleV4Codec.CMD_DP_REPORT_TIME_V4 -> {
-                        val parsed = TuyaBleV4Codec.parseDpReport(frame.command, frame.data)
-                        datapoints.putAll(parsed)
-                        gotFirstReport = datapoints.isNotEmpty()
-                        log("Tuya DP report: " + parsed.keys.sorted().joinToString(","))
-                        send(
-                            command = frame.command,
-                            data = byteArrayOf(),
-                            key = requireNotNull(sessionKey),
-                            securityFlag = TuyaBleV4Codec.SECURITY_SESSION_KEY,
-                            ackSequence = frame.sendSequence,
-                        )
-                    }
-                    TuyaBleV4Codec.CMD_TIME1_REQUEST,
-                    TuyaBleV4Codec.CMD_TIME2_REQUEST -> handleTimeRequest(frame)
-                    else -> log("Tuya RX command=0x" + frame.command.toString(16) + " data=" + frame.data.size + " bytes")
-                }
+                val frame = withTimeoutOrNull(waitMs) { nextFrame() } ?: break
+                handleUnsolicitedFrame(frame)
             }
             if (datapoints.isEmpty()) {
                 throw IllegalStateException("Tuya STATE_QUERY returned no DP reports within " + reportTimeoutMs + "ms")
