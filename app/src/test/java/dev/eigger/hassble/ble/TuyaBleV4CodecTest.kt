@@ -92,6 +92,42 @@ class TuyaBleV4CodecTest {
     }
 
     @Test
+    fun `legacy v4 device report parses one-byte KLV lengths`() {
+        val data = byteArrayOf(
+            3, 2, 4, 0, 0, 0, 62,       // DP 3 VALUE = 62
+            5, 2, 4, 0, 0, 1, 23,       // DP 5 VALUE = 279
+            15, 1, 1, 1,                // DP 15 BOOL = true
+        )
+        val parsed = TuyaBleV4Codec.parseLegacyDpReport(
+            TuyaBleV4Codec.CMD_DP_REPORT_V3,
+            data,
+        )
+        assertEquals(62L, parsed[3]!!.value)
+        assertEquals(279L, parsed[5]!!.value)
+        assertEquals(true, parsed[15]!!.value)
+    }
+
+    @Test
+    fun `signed legacy Tuya report skips its sequence and flags header`() {
+        val data = byteArrayOf(
+            0, 7, 1,                     // sequence + flags
+            5, 2, 2, 0xFF.toByte(), 0xF6.toByte(),
+        )
+        val parsed = TuyaBleV4Codec.parseLegacyDpReport(
+            TuyaBleV4Codec.CMD_DP_REPORT_SIGNED_V3,
+            data,
+        )
+        assertEquals(-10L, parsed[5]!!.value)
+    }
+
+    @Test
+    fun `Tuya BLE polling defaults allow twenty seconds for responses and reports`() {
+        val config = TuyaBleV4Config(localKey = "1234567890123456")
+        assertEquals("20s", config.responseTimeout)
+        assertEquals("20s", config.reportTimeout)
+    }
+
+    @Test
     fun `negative signed value datapoint is preserved`() {
         val data = byteArrayOf(
             0, 0, 0, 1, 0, 0, 0,
