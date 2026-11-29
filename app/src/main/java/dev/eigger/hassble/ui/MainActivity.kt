@@ -132,6 +132,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import dev.eigger.hassble.ble.BindScanFilter
+import dev.eigger.hassble.ble.ScanPermissions
 import dev.eigger.hassble.ble.DiscoveredAdvInstance
 import dev.eigger.hassble.ble.SensorLastValue
 import dev.eigger.hassble.config.AdvertisementInstanceMode
@@ -2573,6 +2574,11 @@ private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onD
     val manager = remember { context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager }
     val adapter = remember { manager.adapter }
     val scanner = remember { adapter?.bluetoothLeScanner }
+    // API 26–30 has no BLUETOOTH_SCAN runtime permission: ACCESS_FINE_LOCATION is required.
+    // API 31+ requires both BLUETOOTH_SCAN and ACCESS_FINE_LOCATION (neverForLocation is not used).
+    val scanPermissionsMissing = ScanPermissions.missing(Build.VERSION.SDK_INT) { permission ->
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+    }
     val devicesList = remember { mutableStateListOf<ScannedDevice>() }
     var isScanning by remember { mutableStateOf(false) }
     var applyFilter by remember { mutableStateOf(true) }
@@ -2614,7 +2620,7 @@ private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onD
         }
     }
     LaunchedEffect(applyFilter) {
-        if (scanner != null && ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED) {
+        if (scanner != null && scanPermissionsMissing.isEmpty()) {
             if (adapter.isEnabled) {
                 // Toggling the filter restarts this scan session with the same callback.
                 runCatching { scanner.stopScan(scanCallback) }
@@ -2628,9 +2634,20 @@ private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onD
             } else Toast.makeText(context, context.getString(R.string.enable_bluetooth_toast), Toast.LENGTH_SHORT).show()
         } else {
             isScanning = false
+            if (scanPermissionsMissing.isNotEmpty()) {
+                Toast.makeText(
+                    context,
+                    "BLE scan permission missing: " + scanPermissionsMissing.joinToString(),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
         }
     }
-    DisposableEffect(Unit) { onDispose { if (scanner != null && ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED) scanner.stopScan(scanCallback) } }
+    DisposableEffect(Unit) {
+        onDispose {
+            if (scanner != null && scanPermissionsMissing.isEmpty()) runCatching { scanner.stopScan(scanCallback) }
+        }
+    }
     val sortedDevices = remember(devicesList.toList()) {
         devicesList.sortedByDescending { it.rssi }
     }
