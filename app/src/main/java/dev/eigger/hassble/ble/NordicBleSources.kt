@@ -610,6 +610,65 @@ class NordicGattNotifySource(
         val encryption = device.gatt.encryption
         val prefix = device.gatt.responsePrefix
         val poll = device.gatt.poll
+        val tuyaBleV4 = device.gatt.tuyaBleV4
+        if (tuyaBleV4 != null) {
+            require(poll == null) { "gatt.poll and gatt.tuya_ble_v4 cannot be enabled together" }
+            val intervalMs = parseDurationMs(tuyaBleV4.interval, 60_000L).coerceAtLeast(GattPoller.MIN_DELAY_MS)
+            val responseTimeoutMs = parseDurationMs(tuyaBleV4.responseTimeout, 10_000L)
+            val reportTimeoutMs = parseDurationMs(tuyaBleV4.reportTimeout, 10_000L)
+            val lock = deviceLocks.getOrPut(device.id) { Mutex() }
+            val tuyaClient = TuyaBleV4Client { message ->
+                Log.d(TAG, "Tuya BLE \${device.id}: $message")
+            }
+            var healthy = false
+            try {
+                while (currentCoroutineContext().isActive) {
+                    val cycleStartMs = System.currentTimeMillis()
+                    try {
+                        if (!healthy) waitForDevice()
+                        onLinkStatus(DeviceLinkStatus(device.id, DeviceLinkState.Connecting, mac))
+                        lock.withLock {
+                            val session = NordicPollLink(device, mac).open()
+                            try {
+                                onLinkStatus(DeviceLinkStatus(device.id, DeviceLinkState.Connected, mac))
+                                val values = tuyaClient.read(
+                                    session = session,
+                                    config = tuyaBleV4,
+                                    responseTimeoutMs = responseTimeoutMs,
+                                    reportTimeoutMs = reportTimeoutMs,
+                                )
+                                emitDownstream(
+                                    RawReading(
+                                        deviceId = device.id,
+                                        source = "gatt_notify",
+                                        rawHex = "",
+                                        tuyaDataPoints = values,
+                                    ),
+                                )
+                                healthy = true
+                                onLinkStatus(DeviceLinkStatus(device.id, DeviceLinkState.Idle, mac, System.currentTimeMillis()))
+                            } finally {
+                                session.close()
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: DownstreamException) {
+                        throw e.cause
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Tuya BLE session failed for \${device.id}: \${e.message}", e)
+                        healthy = false
+                        onLinkStatus(DeviceLinkStatus(device.id, DeviceLinkState.Disconnected, mac, errorMessage = e.message))
+                    }
+                    if (!autoReconnect) break
+                    val elapsed = System.currentTimeMillis() - cycleStartMs
+                    delay((intervalMs - elapsed).coerceAtLeast(GattPoller.MIN_DELAY_MS))
+                }
+            } finally {
+                disconnect(device.id)
+            }
+            return@flow
+        }
         if (poll != null) {
             try {
                 pollerFor(device, mac).run(waitForDevice, autoReconnect) { hex ->
