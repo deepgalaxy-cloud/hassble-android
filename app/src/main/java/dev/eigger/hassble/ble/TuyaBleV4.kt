@@ -652,21 +652,54 @@ class TuyaBleV4Client(
                 log(if (result == 2) "Tuya PAIR: device already bound" else "Tuya PAIR accepted")
             }
 
-            send(
-                command = TuyaBleV4Codec.CMD_STATE_QUERY,
-                data = byteArrayOf(),
-                key = requireNotNull(sessionKey),
-                securityFlag = TuyaBleV4Codec.SECURITY_SESSION_KEY,
-            )
-            log("Tuya STATE_QUERY sent; waiting for DP reports")
+            val queryKey = requireNotNull(sessionKey)
+            suspend fun sendStateQuery(attempt: Int) {
+                send(
+                    command = TuyaBleV4Codec.CMD_STATE_QUERY,
+                    data = byteArrayOf(),
+                    key = queryKey,
+                    securityFlag = TuyaBleV4Codec.SECURITY_SESSION_KEY,
+                )
+                log(
+                    if (attempt == 1) {
+                        "Tuya STATE_QUERY sent; waiting for DP reports"
+                    } else {
+                        "Tuya STATE_QUERY retry $attempt/4; still waiting for DP reports"
+                    },
+                )
+            }
 
+            // Some Tuya sensors acknowledge STATE_QUERY but fail to push their DP
+            // snapshot on the first request. Re-issue this idempotent read request
+            // on the same authenticated GATT session instead of waiting passively.
             val deadline = System.currentTimeMillis() + reportTimeoutMs
+            val retryIntervalMs = 5_000L
+            var queryAttempts = 1
+            var nextQueryAt = System.currentTimeMillis() + retryIntervalMs
+            sendStateQuery(queryAttempts)
+
             while (true) {
-                val remaining = deadline - System.currentTimeMillis()
+                val now = System.currentTimeMillis()
+                val remaining = deadline - now
                 if (remaining <= 0) break
-                val waitMs = if (gotFirstReport) minOf(1_500L, remaining) else remaining
-                val frame = withTimeoutOrNull(waitMs) { nextFrame() } ?: break
-                handleUnsolicitedFrame(frame)
+                val waitMs = if (gotFirstReport) {
+                    minOf(1_500L, remaining)
+                } else {
+                    minOf((nextQueryAt - now).coerceAtLeast(1L), remaining)
+                }
+                val frame = withTimeoutOrNull(waitMs) { nextFrame() }
+                if (frame != null) {
+                    handleUnsolicitedFrame(frame)
+                    continue
+                }
+                if (gotFirstReport) break
+                if (System.currentTimeMillis() >= nextQueryAt && queryAttempts < 4) {
+                    queryAttempts++
+                    sendStateQuery(queryAttempts)
+                    nextQueryAt = System.currentTimeMillis() + retryIntervalMs
+                    continue
+                }
+                if (System.currentTimeMillis() >= deadline) break
             }
             if (datapoints.isEmpty()) {
                 throw IllegalStateException("Tuya STATE_QUERY returned no DP reports within " + reportTimeoutMs + "ms")
