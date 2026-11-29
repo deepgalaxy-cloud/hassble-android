@@ -449,6 +449,11 @@ class TuyaBleV4Client(
                 info.data[3].toInt() and 0xFF,
             )
             val boundFlag = info.data[5].toInt() and 0xFF
+            if (config.pair && boundFlag == 0 && config.deviceId.isNullOrBlank()) {
+                throw IllegalStateException(
+                    "Tuya device is not bound; tuya_ble_v4.device_id (virtual ID) is required to complete PAIR safely",
+                )
+            }
             val deviceRandom = info.data.copyOfRange(6, 12)
             sessionKey = TuyaBleV4Codec.deriveSessionKey(config.localKey, deviceRandom)
             log("Tuya DEVICE_INFO ok: protocol=" + protocolVersion + " bound=" + boundFlag)
