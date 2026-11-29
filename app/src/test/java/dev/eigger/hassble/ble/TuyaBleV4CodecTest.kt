@@ -13,7 +13,7 @@ import kotlinx.coroutines.runBlocking
 
 class TuyaBleV4CodecTest {
     @Test
-    fun \`login key is md5 of first six local key characters\`() {
+    fun `login key is md5 of first six local key characters`() {
         assertEquals(
             "e10adc3949ba59abbe56e057f20f883e",
             TuyaBleV4Codec.deriveLoginKey("1234567890123456").toHex(),
@@ -21,7 +21,7 @@ class TuyaBleV4CodecTest {
     }
 
     @Test
-    fun \`session key uses six random bytes from device info\`() {
+    fun `session key uses six random bytes from device info`() {
         val localKey = "1234567890123456"
         val random = byteArrayOf(0, 1, 2, 3, 4, 5)
         val expected = MessageDigest.getInstance("MD5").digest(
@@ -31,7 +31,7 @@ class TuyaBleV4CodecTest {
     }
 
     @Test
-    fun \`device info request uses login security and exactly two data bytes\`() {
+    fun `device info request uses login security and exactly two data bytes`() {
         val key = TuyaBleV4Codec.deriveLoginKey("1234567890123456")
         val fragments = TuyaBleV4Codec.buildDeviceInfoPackets(key, sendSequence = 1)
         val envelope = reassemble(fragments)
@@ -43,7 +43,7 @@ class TuyaBleV4CodecTest {
     }
 
     @Test
-    fun \`fragment assembler reconstructs packets in sequence\`() {
+    fun `fragment assembler reconstructs packets in sequence`() {
         val key = TuyaBleV4Codec.deriveLoginKey("1234567890123456")
         val packets = TuyaBleV4Codec.buildCommandPackets(
             command = TuyaBleV4Codec.CMD_STATE_QUERY,
@@ -58,7 +58,7 @@ class TuyaBleV4CodecTest {
     }
 
     @Test
-    fun \`pair payload has uuid then six key bytes then device id and padding\`() {
+    fun `pair payload has uuid then six key bytes then device id and padding`() {
         val config = TuyaBleV4Config(
             localKey = "1234567890123456",
             uuid = "abcdefghijklmnop",
@@ -73,12 +73,12 @@ class TuyaBleV4CodecTest {
     }
 
     @Test
-    fun \`crc16 modbus known check value\`() {
+    fun `crc16 modbus known check value`() {
         assertEquals(0x4B37, TuyaBleV4Codec.crc16Modbus("123456789".toByteArray(Charsets.US_ASCII)))
     }
 
     @Test
-    fun \`v4 datapoint report parses moisture temperature and battery\`() {
+    fun `v4 datapoint report parses moisture temperature and battery`() {
         val data = byteArrayOf(
             0, 0, 0, 1, 0, 0, 0, // v4 report header
             3, 2, 0, 4, 0, 0, 0, 62, // DP 3 VALUE = 62
@@ -92,7 +92,7 @@ class TuyaBleV4CodecTest {
     }
 
     @Test
-    fun \`negative signed value datapoint is preserved\`() {
+    fun `negative signed value datapoint is preserved`() {
         val data = byteArrayOf(
             0, 0, 0, 1, 0, 0, 0,
             5, 2, 0, 2, 0xFF.toByte(), 0xF6.toByte(),
@@ -102,7 +102,7 @@ class TuyaBleV4CodecTest {
     }
 
     @Test
-    fun \`client performs device info pair and state query then returns DP values\`() = runBlocking {
+    fun `client performs device info pair and state query then returns DP values`() = runBlocking {
         val config = TuyaBleV4Config(
             localKey = "1234567890123456",
             uuid = "abcdefghijklmnop",
