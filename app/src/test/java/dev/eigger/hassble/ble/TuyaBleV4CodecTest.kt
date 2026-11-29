@@ -234,10 +234,34 @@ class TuyaBleV4CodecTest {
         )
     }
 
+    @Test
+    fun `client retries state query when first query produces no datapoint report`() = runBlocking {
+        val config = TuyaBleV4Config(
+            localKey = "1234567890123456",
+            uuid = "abcdefghijklmnop",
+            pair = true,
+        )
+        val sessionRandom = byteArrayOf(10, 11, 12, 13, 14, 15)
+        val loginKey = TuyaBleV4Codec.deriveLoginKey(config.localKey)
+        val sessionKey = TuyaBleV4Codec.deriveSessionKey(config.localKey, sessionRandom)
+        val fake = TuyaFakeSession(loginKey, sessionKey, sessionRandom, stateQueryReportAfter = 2)
+
+        val values = TuyaBleV4Client().read(
+            session = fake,
+            config = config,
+            responseTimeoutMs = 1_000,
+            reportTimeoutMs = 5_500,
+        )
+
+        assertEquals(62L, values[3])
+        assertEquals(listOf(0x0000, 0x0001, 0x0003, 0x0003, 0x8006), fake.seenCommands)
+    }
+
     private class TuyaFakeSession(
         private val loginKey: ByteArray,
         private val sessionKey: ByteArray,
         private val sessionRandom: ByteArray,
+        private val stateQueryReportAfter: Int = 1,
     ) : GattPollSession {
         private val notifications = MutableSharedFlow<ByteArray>(extraBufferCapacity = 64)
         private val assembler = TuyaBleV4Codec.FragmentAssembler()
@@ -263,6 +287,8 @@ class TuyaBleV4CodecTest {
                 TuyaBleV4Codec.CMD_PAIR ->
                     Quad(frame.command, byteArrayOf(2), sessionKey, TuyaBleV4Codec.SECURITY_SESSION_KEY)
                 TuyaBleV4Codec.CMD_STATE_QUERY -> {
+                    val queryCount = seenCommands.count { it == TuyaBleV4Codec.CMD_STATE_QUERY }
+                    if (queryCount < stateQueryReportAfter) return
                     val report = byteArrayOf(
                         0, 0, 0, 1, 0, 0, 0,
                         3, 2, 0, 4, 0, 0, 0, 62,
