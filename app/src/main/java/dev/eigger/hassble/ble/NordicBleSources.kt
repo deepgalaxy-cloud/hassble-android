@@ -614,8 +614,8 @@ class NordicGattNotifySource(
         if (tuyaBleV4 != null) {
             require(poll == null) { "gatt.poll and gatt.tuya_ble_v4 cannot be enabled together" }
             val intervalMs = parseDurationMs(tuyaBleV4.interval, 60_000L).coerceAtLeast(GattPoller.MIN_DELAY_MS)
-            val responseTimeoutMs = parseDurationMs(tuyaBleV4.responseTimeout, 10_000L)
-            val reportTimeoutMs = parseDurationMs(tuyaBleV4.reportTimeout, 10_000L)
+            val responseTimeoutMs = parseDurationMs(tuyaBleV4.responseTimeout, 20_000L)
+            val reportTimeoutMs = parseDurationMs(tuyaBleV4.reportTimeout, 20_000L)
             val lock = deviceLocks.getOrPut(device.id) { Mutex() }
             val tuyaClient = TuyaBleV4Client { message ->
                 Log.d(TAG, "Tuya BLE ${device.id}: $message")
