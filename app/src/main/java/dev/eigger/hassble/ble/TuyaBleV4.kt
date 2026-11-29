@@ -574,6 +574,8 @@ class TuyaBleV4Client(
         suspend fun nextFrame(): TuyaBleFrame {
             while (true) {
                 val packet = incoming.receive()
+                log("Tuya GATT notify len=" + packet.size + " hex=" +
+                    packet.joinToString("") { "%02X".format(it.toInt() and 0xFF) })
                 val envelope = try {
                     assembler.add(packet)
                 } catch (e: Exception) {
@@ -595,7 +597,11 @@ class TuyaBleV4Client(
             withTimeout(responseTimeoutMs) {
                 while (true) {
                     val frame = nextFrame()
-                    if (frame.command == command && frame.ackSequence == requestSequence) return@withTimeout frame
+                    if (frame.command == command && frame.ackSequence == requestSequence) {
+                        log("Tuya RX matched command=0x" + command.toString(16).padStart(4, '0') +
+                            " ack=" + frame.ackSequence + " data=" + frame.data.size + " bytes")
+                        return@withTimeout frame
+                    }
                     handleUnsolicitedFrame(frame)
                     log("Tuya RX unrelated command=0x" + frame.command.toString(16) +
                         " ack=" + frame.ackSequence + " while waiting for " + requestSequence)
