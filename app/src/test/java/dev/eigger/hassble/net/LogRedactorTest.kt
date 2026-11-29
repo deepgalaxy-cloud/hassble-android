@@ -25,6 +25,18 @@ class LogRedactorTest {
     }
 
     @Test
+    fun `Tuya local_key is redacted from JSON and YAML`() {
+        val secret = "TuyaLocalKey1234"
+        val json = LogRedactor.redact("""{"local_key":"$secret"}""")
+        assertEquals("""{"local_key":"***"}""", json)
+        assertFalse(json.contains(secret))
+
+        val yaml = LogRedactor.redact("local_key: \"$secret\"\\n")
+        assertEquals("local_key: \"***\"\\n", yaml)
+        assertFalse(yaml.contains(secret))
+    }
+
+    @Test
     fun `normal messages are unchanged`() {
         val msg = """{"id":5,"type":"ws_bridge/state","entity_id":"sensor.x","state":"12.5"}"""
         assertEquals(msg, LogRedactor.redact(msg))
