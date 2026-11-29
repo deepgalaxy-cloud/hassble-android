@@ -618,7 +618,7 @@ class NordicGattNotifySource(
             val reportTimeoutMs = parseDurationMs(tuyaBleV4.reportTimeout, 10_000L)
             val lock = deviceLocks.getOrPut(device.id) { Mutex() }
             val tuyaClient = TuyaBleV4Client { message ->
-                Log.d(TAG, "Tuya BLE \${device.id}: $message")
+                Log.d(TAG, "Tuya BLE ${device.id}: $message")
             }
             var healthy = false
             try {
@@ -656,7 +656,7 @@ class NordicGattNotifySource(
                     } catch (e: DownstreamException) {
                         throw e.cause
                     } catch (e: Exception) {
-                        Log.w(TAG, "Tuya BLE session failed for \${device.id}: \${e.message}", e)
+                        Log.w(TAG, "Tuya BLE session failed for ${device.id}: ${e.message}", e)
                         healthy = false
                         onLinkStatus(DeviceLinkStatus(device.id, DeviceLinkState.Disconnected, mac, errorMessage = e.message))
                     }
