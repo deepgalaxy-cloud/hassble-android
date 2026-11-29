@@ -195,7 +195,8 @@ coincidir con los siguientes:
 ```
 
 - `local_key`: 16 caracteres ASCII, obtenido de Tuya Cloud. La app deriva la clave de login y la clave de sesión; no pongas esta clave en un repositorio público.
-- `uuid` y `device_id`: las credenciales de dispositivo Tuya de 16 caracteres requeridas por el mensaje `PAIR`. No son la MAC BLE. Para un dispositivo ya vinculado, `pair: true` permite recibir la respuesta "already bound"; no vuelve a vincular ni restablece el equipo.
+- `uuid`: el UUID Tuya de 16 caracteres que el firmware contrasta con el identificador interno del dispositivo en `PAIR`. No es la MAC BLE.
+- `device_id`: campo virtual opcional de hasta 22 caracteres para el mensaje `PAIR`. En equipos ya vinculados puede omitirse: el firmware devuelve `2 = already bound` al reconocer el UUID; no vuelve a vincular ni restablece el equipo.
 - `interval`: tiempo entre lecturas; `response_timeout`: máximo de espera de respuestas de protocolo; `report_timeout`: máximo de espera de reportes DP tras consultar el estado.
 - `dp_id`: número del DP que alimenta ese sensor (0–255). `dp_scale` y `dp_offset` permiten convertir valores numéricos: por ejemplo, temperatura 279 → 27.9 °C usando `dp_scale: 0.1`. Los valores booleanos y de texto se publican sin escala.
 - Para HC010-2, el perfil inicial usa DP3 humedad del suelo, DP5 temperatura, DP6 iluminación y DP15 batería. Otros DP (por ejemplo EC/PAR) pueden añadirse con sus propios `dp_id` una vez confirmados en el reporte BLE recibido.
