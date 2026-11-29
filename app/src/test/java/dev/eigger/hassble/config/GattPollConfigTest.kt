@@ -31,6 +31,61 @@ class GattPollConfigTest {
               - { key: temperature, unit: "°C", state_class: measurement, min_length: 9, formula: "(1-2*d)*e" }
     """.trimIndent()
 
+    @Test
+    fun \`parses and validates Tuya BLE v4 credentials and DP mappings\`() {
+        val tuyaYaml = """
+            devices:
+              - id: tuya_soil
+                name: "Tuya HC010-2"
+                source: gatt_notify
+                gatt:
+                  service_uuid: fd50
+                  notify_char_uuid: "00000002-0000-1001-8001-00805f9b07d0"
+                  write_char_uuid: "00000001-0000-1001-8001-00805f9b07d0"
+                  tuya_ble_v4:
+                    local_key: "1234567890123456"
+                    uuid: "abcdefghijklmnop"
+                    device_id: "1234567890ABCDEF"
+                    pair: true
+                    interval: 60s
+                    response_timeout: 10s
+                    report_timeout: 10s
+                sensors:
+                  - { key: soil_moisture, dp_id: 3, unit: "%", state_class: measurement }
+                  - { key: temperature, dp_id: 5, dp_scale: 0.1, unit: "°C", state_class: measurement }
+        """.trimIndent()
+        val config = parse(tuyaYaml)
+        val device = config.devices.single()
+        assertEquals("1234567890123456", device.gatt!!.tuyaBleV4!!.localKey)
+        assertEquals(3, device.sensors[0].dpId)
+        assertEquals(0.1, device.sensors[1].dpScale, 0.000001)
+        assertTrue(errors(config).isEmpty())
+
+        val roundTrip = parse(ConfigYamlWriter.encode(config))
+        assertEquals(device.gatt, roundTrip.devices.single().gatt)
+        assertEquals(device.sensors, roundTrip.devices.single().sensors)
+    }
+
+    @Test
+    fun \`validator rejects malformed Tuya key and missing DP mapping\`() {
+        val tuyaYaml = """
+            devices:
+              - id: tuya_soil
+                name: "Tuya HC010-2"
+                source: gatt_notify
+                gatt:
+                  service_uuid: fd50
+                  notify_char_uuid: "00000002-0000-1001-8001-00805f9b07d0"
+                  write_char_uuid: "00000001-0000-1001-8001-00805f9b07d0"
+                  tuya_ble_v4:
+                    local_key: "short"
+                    pair: false
+                sensors:
+                  - { key: soil_moisture, unit: "%" }
+        """.trimIndent()
+        assertTrue(errors(parse(tuyaYaml)).size >= 2)
+    }
+
     private fun parse(text: String = yaml) = Yaml.default.decodeFromString(GatewayConfig.serializer(), text)
 
     private fun errors(c: GatewayConfig) =
