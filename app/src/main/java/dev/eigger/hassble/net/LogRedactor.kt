@@ -9,7 +9,7 @@ object LogRedactor {
     private val YAML_LOCAL_KEY = Regex("""(?im)^(\s*local_key\s*:\s*)("[^"]*"|'[^']*'|[^\s#]+)""")
 
     fun redact(text: String): String {
-        val jsonRedacted = SENSITIVE.replace(text) { "\${it.groupValues[1]}" + "\"***\"" }
-        return YAML_LOCAL_KEY.replace(jsonRedacted) { "\${it.groupValues[1]}" + "\"***\"" }
+        val jsonRedacted = SENSITIVE.replace(text) { "${it.groupValues[1]}" + "\"***\"" }
+        return YAML_LOCAL_KEY.replace(jsonRedacted) { "${it.groupValues[1]}" + "\"***\"" }
     }
 }
