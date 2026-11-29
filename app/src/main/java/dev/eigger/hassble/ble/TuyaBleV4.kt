@@ -452,9 +452,16 @@ class TuyaBleV4Client(
         var sessionKey: ByteArray? = null
         var nextSequence = 1L
 
+        // Enable the Android CCCD notification subscription synchronously before the
+        // first Tuya command. GattPollSession.notifications() is suspend and may need
+        // to write the CCCD descriptor; launching it undispatched can suspend at that
+        // write while the parent continues and sends DEVICE_INFO too early. A fast
+        // peripheral response can then arrive before notifications are actually enabled.
+        val notificationFlow = session.notifications()
         val notifyJob = launch(start = CoroutineStart.UNDISPATCHED) {
-            session.notifications().collect { incoming.send(it) }
+            notificationFlow.collect { incoming.send(it) }
         }
+        log("Tuya GATT notifications enabled and collector started")
 
         suspend fun send(
             command: Int,
