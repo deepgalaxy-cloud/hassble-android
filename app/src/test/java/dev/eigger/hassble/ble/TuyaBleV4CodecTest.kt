@@ -128,6 +128,36 @@ class TuyaBleV4CodecTest {
     }
 
     @Test
+    fun `v4 timestamp report skips thirteen-byte millisecond timestamp`() {
+        val data = byteArrayOf(
+            0, 0, 0, 1, 0, 0, 0,  // v4 report header
+            0,                     // MS_STRING timestamp type
+            *"1600777955000".toByteArray(Charsets.US_ASCII),
+            3, 2, 0, 4, 0, 0, 0, 62,
+        )
+        val parsed = TuyaBleV4Codec.parseDpReport(
+            TuyaBleV4Codec.CMD_DP_REPORT_TIME_V4,
+            data,
+        )
+        assertEquals(62L, parsed[3]!!.value)
+    }
+
+    @Test
+    fun `v4 timestamp report skips four-byte unix timestamp`() {
+        val data = byteArrayOf(
+            0, 0, 0, 1, 0, 0, 0,  // v4 report header
+            1,                     // UNIX_TIMESTAMP type
+            0x5F, 0x69, 0xEE.toByte(), 0xE3.toByte(),
+            3, 2, 0, 4, 0, 0, 0, 62,
+        )
+        val parsed = TuyaBleV4Codec.parseDpReport(
+            TuyaBleV4Codec.CMD_DP_REPORT_TIME_V4,
+            data,
+        )
+        assertEquals(62L, parsed[3]!!.value)
+    }
+
+    @Test
     fun `negative signed value datapoint is preserved`() {
         val data = byteArrayOf(
             0, 0, 0, 1, 0, 0, 0,
