@@ -291,6 +291,28 @@ object TuyaBleV4Codec {
         return end
     }
 
+    /**
+     * Build the acknowledgement payload defined by Tuya's BLE SDK for device->app DP reports.
+     * V4 reports require the 7-byte report header echoed back plus a one-byte status (0 = success).
+     * When bit 7 of the v4 report type/ack byte is set, the device requested no response.
+     */
+    fun buildDpReportAck(command: Int, data: ByteArray): ByteArray? = when (command) {
+        CMD_DP_REPORT_V4, CMD_DP_REPORT_TIME_V4 -> {
+            require(data.size >= 7) { "Tuya v4 DP report header is truncated" }
+            if ((data[5].toInt() and 0x80) != 0) {
+                null
+            } else {
+                data.copyOfRange(0, 7) + byteArrayOf(0)
+            }
+        }
+        CMD_DP_REPORT_V3, CMD_DP_REPORT_TIME_V3 -> byteArrayOf(0)
+        CMD_DP_REPORT_SIGNED_V3, CMD_DP_REPORT_SIGNED_TIME_V3 -> {
+            require(data.size >= 3) { "Signed legacy Tuya DP report header is truncated" }
+            data.copyOfRange(0, 3) + byteArrayOf(0)
+        }
+        else -> throw IllegalArgumentException("Not a Tuya DP report")
+    }
+
     fun crc16Modbus(data: ByteArray): Int {
         var crc = 0xFFFF
         data.forEach { byte ->
@@ -513,13 +535,10 @@ class TuyaBleV4Client(
                 log("Tuya DP report command=0x" + frame.command.toString(16) + " contained no datapoints")
             }
 
-            val ackData = when (frame.command) {
-                TuyaBleV4Codec.CMD_DP_REPORT_SIGNED_V3,
-                TuyaBleV4Codec.CMD_DP_REPORT_SIGNED_TIME_V3 -> {
-                    require(frame.data.size >= 3) { "Signed Tuya DP report header is truncated" }
-                    frame.data.copyOfRange(0, 3) + byteArrayOf(0)
-                }
-                else -> byteArrayOf()
+            val ackData = TuyaBleV4Codec.buildDpReportAck(frame.command, frame.data)
+            if (ackData == null) {
+                log("Tuya DP report requested no response; acknowledgement skipped")
+                return
             }
             val key = requireNotNull(sessionKey) { "Tuya session key missing for DP acknowledgement" }
             send(
