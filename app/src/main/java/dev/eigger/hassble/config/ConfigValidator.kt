@@ -1,3 +1,7 @@
+private const val TuyaBleV4ServiceUuid = "0000FD50-0000-1000-8000-00805F9B34FB"
+private const val TuyaBleV4NotifyUuid = "00000002-0000-1001-8001-00805F9B07D0"
+private const val TuyaBleV4WriteUuid = "00000001-0000-1001-8001-00805F9B07D0"
+
 package dev.eigger.hassble.config
 
 import dev.eigger.hassble.ble.AdvertisePayload
@@ -88,6 +92,36 @@ object ConfigValidator {
         val issues = mutableListOf<ValidationIssue>()
         fun err(field: String, msg: String) {
             issues += ValidationIssue(ValidationLevel.ERROR, id, null, msg, devicePath(id, "gatt.$field"))
+        }
+        val tuya = g.tuyaBleV4
+        if (tuya != null) {
+            if (device.source != Source.gatt_notify)
+                err("tuya_ble_v4", "tuya_ble_v4 is only supported with source: gatt_notify")
+            if (!g.serviceUuid.equals("FD50", ignoreCase = true) &&
+                !g.serviceUuid.equals(TuyaBleV4ServiceUuid, ignoreCase = true))
+                err("service_uuid", "Tuya BLE v4 requires service_uuid FD50")
+            if (!g.notifyCharUuid.equals(TuyaBleV4NotifyUuid, ignoreCase = true))
+                err("notify_char_uuid", "Tuya BLE v4 requires notify characteristic 00000002-0000-1001-8001-00805F9B07D0")
+            if (!g.writeCharUuid.equals(TuyaBleV4WriteUuid, ignoreCase = true))
+                err("write_char_uuid", "Tuya BLE v4 requires write characteristic 00000001-0000-1001-8001-00805F9B07D0")
+            if (tuya.localKey.length != 16 || !tuya.localKey.all { it.code in 0x20..0x7E })
+                err("tuya_ble_v4.local_key", "local_key must be 16 printable ASCII characters")
+            if (tuya.pair) {
+                if (tuya.uuid?.length != 16 || tuya.uuid.any { it.code !in 0x20..0x7E })
+                    err("tuya_ble_v4.uuid", "uuid must be 16 printable ASCII characters when pair=true")
+                if (tuya.deviceId?.length != 16 || tuya.deviceId.any { it.code !in 0x20..0x7E })
+                    err("tuya_ble_v4.device_id", "device_id must be 16 printable ASCII characters when pair=true")
+            }
+            if (tuya.appDataLength !in 20..20)
+                err("tuya_ble_v4.app_data_length", "app_data_length must be 20 (the Tuya SDK default/max for this profile)")
+            for ((field, value) in listOf(
+                "interval" to tuya.interval,
+                "response_timeout" to tuya.responseTimeout,
+                "report_timeout" to tuya.reportTimeout,
+            )) {
+                if (parseDurationMs(value, -1) <= 0)
+                    err("tuya_ble_v4.$field", "tuya_ble_v4.$field '$value' is not a valid duration (e.g. 60s, 500ms, 5m)")
+            }
         }
         val enc = g.encryption
         if (enc != null) {
@@ -212,6 +246,19 @@ object ConfigValidator {
                         sensorPath(id, key, "accuracy_decimals"))
             }
 
+            // Tuya DP mapping is separate from byte-offset decoding.
+            if (s.dpId != null && (s.dpId !in 0..255 || device.source != Source.gatt_notify || device.gatt?.tuyaBleV4 == null))
+                issues += ValidationIssue(ValidationLevel.ERROR, id, key,
+                    "dp_id requires gatt_notify with gatt.tuya_ble_v4 and must be in 0..255",
+                    sensorPath(id, key, "dp_id"))
+            if (!s.dpScale.isFinite() || !s.dpOffset.isFinite())
+                issues += ValidationIssue(ValidationLevel.ERROR, id, key,
+                    "dp_scale and dp_offset must be finite numbers",
+                    sensorPath(id, key, "dp_scale"))
+            if (device.gatt?.tuyaBleV4 != null && s.dpId == null)
+                issues += ValidationIssue(ValidationLevel.ERROR, id, key,
+                    "Tuya BLE v4 sensor requires dp_id", sensorPath(id, key, "dp_id"))
+
             // decode 범위 검증
             if (s.decode != null) {
                 val required = s.decode.offset + s.decode.length
@@ -242,7 +289,7 @@ object ConfigValidator {
 
             // advertisement/gatt_notify 센서는 decode가 있어야 값 추출 가능
             if (device.source != Source.obd && s.decode == null && s.platform != "binary_sensor" &&
-                !(device.source == Source.gatt_notify && s.formula != null))
+                !(device.source == Source.gatt_notify && s.formula != null) && s.dpId == null)
                 issues += ValidationIssue(ValidationLevel.WARNING, id, key,
                     "no decode config — sensor will never produce a value",
                     sensorPath(id, key, "decode"))
