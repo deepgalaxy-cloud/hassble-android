@@ -85,8 +85,8 @@ data class TuyaBleV4Config(
     /** Preferred ATT payload length negotiated in DEVICE_INFO. Tuya SDK defaults to 20. */
     @SerialName("app_data_length") val appDataLength: Int = 20,
     val interval: String = "60s",
-    @SerialName("response_timeout") val responseTimeout: String = "10s",
-    @SerialName("report_timeout") val reportTimeout: String = "10s",
+    @SerialName("response_timeout") val responseTimeout: String = "20s",
+    @SerialName("report_timeout") val reportTimeout: String = "20s",
 )
 
 /** 지원 type: aes128_cbc (패딩 없음, 16바이트 블록 1개 단위). iv_hex 생략 시 0x00 * 16. */
