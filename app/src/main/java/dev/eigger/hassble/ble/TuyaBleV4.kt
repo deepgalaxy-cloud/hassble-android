@@ -188,7 +188,18 @@ object TuyaBleV4Codec {
     fun parseDpReport(command: Int, data: ByteArray): Map<Int, TuyaBleDataPoint> {
         val start = when (command) {
             CMD_DP_REPORT_V4 -> 7
-            CMD_DP_REPORT_TIME_V4 -> 12
+            CMD_DP_REPORT_TIME_V4 -> {
+                require(data.size >= 8) { "Tuya timestamped DP report header is truncated" }
+                // Tuya SDK: time_type 0 = 13-byte millisecond string;
+                // time_type 1 = four-byte Unix timestamp. Both follow the 7-byte DP header.
+                when (data[7].toInt() and 0xFF) {
+                    0 -> 21 // 7-byte report header + 1-byte type + 13-byte timestamp
+                    1 -> 12 // 7-byte report header + 1-byte type + 4-byte timestamp
+                    else -> throw IllegalArgumentException(
+                        "Unknown Tuya v4 timestamp type " + (data[7].toInt() and 0xFF),
+                    )
+                }
+            }
             else -> throw IllegalArgumentException("Not a Tuya v4 DP report")
         }
         require(data.size >= start) { "Tuya DP report header is truncated" }
