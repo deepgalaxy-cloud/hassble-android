@@ -71,12 +71,14 @@ object TuyaBleV4Codec {
 
     fun buildPairPayload(config: TuyaBleV4Config): ByteArray {
         val uuid = requireNotNull(config.uuid) { "tuya_ble_v4.uuid is required when pair=true" }
-        val deviceId = requireNotNull(config.deviceId) { "tuya_ble_v4.device_id is required when pair=true" }
+        val deviceId = config.deviceId.orEmpty()
         val uuidBytes = uuid.toByteArray(Charsets.US_ASCII)
         val keyBytes = config.localKey.substring(0, 6).toByteArray(Charsets.US_ASCII)
         val deviceIdBytes = deviceId.toByteArray(Charsets.US_ASCII)
         require(uuidBytes.size == 16) { "tuya_ble_v4.uuid must be exactly 16 ASCII bytes" }
-        require(deviceIdBytes.size == 16) { "tuya_ble_v4.device_id must be exactly 16 ASCII bytes" }
+        require(deviceIdBytes.size <= 22) { "tuya_ble_v4.device_id must be at most 22 ASCII bytes" }
+        // The device checks the first 16 bytes (UUID) for an already-bound device;
+        // trailing bytes form its 22-byte virtual-ID field and are ignored when bound.
         val result = uuidBytes + keyBytes + deviceIdBytes
         require(result.size <= 44)
         return result.copyOf(44)
