@@ -32,7 +32,7 @@ class GattPollConfigTest {
     """.trimIndent()
 
     @Test
-    fun \`parses and validates Tuya BLE v4 credentials and DP mappings\`() {
+    fun `parses and validates Tuya BLE v4 credentials and DP mappings`() {
         val tuyaYaml = """
             devices:
               - id: tuya_soil
@@ -67,7 +67,7 @@ class GattPollConfigTest {
     }
 
     @Test
-    fun \`validator rejects malformed Tuya key and missing DP mapping\`() {
+    fun `validator rejects malformed Tuya key and missing DP mapping`() {
         val tuyaYaml = """
             devices:
               - id: tuya_soil
