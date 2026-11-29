@@ -78,7 +78,7 @@ data class TuyaBleV4Config(
     @SerialName("local_key") val localKey: String,
     /** 16-character Tuya device UUID used in PAIR. Required when pair=true. */
     val uuid: String? = null,
-    /** 16-character Tuya device ID used in PAIR. Required when pair=true. */
+    /** Optional Tuya virtual device ID (up to 22 ASCII bytes); not needed for an already-bound device. */
     @SerialName("device_id") val deviceId: String? = null,
     /** Send PAIR so an already-bound device can acknowledge the existing bond (result 2). */
     val pair: Boolean = true,
