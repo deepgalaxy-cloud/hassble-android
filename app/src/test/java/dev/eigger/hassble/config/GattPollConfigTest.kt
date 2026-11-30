@@ -46,8 +46,9 @@ class GattPollConfigTest {
                     local_key: "1234567890123456"
                     uuid: "abcdefghijklmnop"
                     device_id: "1234567890ABCDEF"
+                    cloud_device_id: "eba162zrfqanmyea"
                     pair: true
-                    interval: 60s
+                    interval: 300s
                     response_timeout: 10s
                     report_timeout: 10s
                 sensors:
@@ -57,6 +58,8 @@ class GattPollConfigTest {
         val config = parse(tuyaYaml)
         val device = config.devices.single()
         assertEquals("1234567890123456", device.gatt!!.tuyaBleV4!!.localKey)
+        assertEquals("eba162zrfqanmyea", device.gatt!!.tuyaBleV4!!.cloudDeviceId)
+        assertEquals("300s", device.gatt!!.tuyaBleV4!!.interval)
         assertEquals(3, device.sensors[0].dpId)
         assertEquals(0.1, device.sensors[1].dpScale, 0.000001)
         assertTrue(errors(config).isEmpty())
