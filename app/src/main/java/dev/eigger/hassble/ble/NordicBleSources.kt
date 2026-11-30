@@ -644,12 +644,24 @@ class NordicGattNotifySource(
                 }
             }
 
-            var healthy = false
+            // Keep the initial advertisement wait, but once this Tuya device has completed
+            // one successful session, reconnect directly by its known MAC. Some battery Tuya
+            // sensors advertise intermittently after a disconnect; requiring a fresh advertisement
+            // can strand an otherwise reachable device in Scanning. This is the same direct GATT
+            // path used by the manual Connection switch.
+            var hasConnectedOnce = false
             try {
                 while (currentCoroutineContext().isActive) {
                     val cycleStartMs = System.currentTimeMillis()
                     try {
-                        if (!healthy) waitForDevice()
+                        if (!hasConnectedOnce) {
+                            waitForDevice()
+                        } else {
+                            LiveEventLogger.log(
+                                LogType.LINK,
+                                "device=${device.id}: direct GATT reconnect (previous session succeeded; skipping advertisement wait)",
+                            )
+                        }
                         onLinkStatus(DeviceLinkStatus(device.id, DeviceLinkState.Connecting, mac))
                         val savedOverride = settingsRepository.getTuyaCredentialOverride(device.id)
                         val activeConfig = if (savedOverride != null) {
@@ -730,7 +742,7 @@ class NordicGattNotifySource(
                                 tuyaDataPoints = values,
                             ),
                         )
-                        healthy = true
+                        hasConnectedOnce = true
                         onLinkStatus(DeviceLinkStatus(device.id, DeviceLinkState.Idle, mac, System.currentTimeMillis()))
                     } catch (e: CancellationException) {
                         throw e
@@ -742,7 +754,6 @@ class NordicGattNotifySource(
                             LogType.LINK,
                             "device=${device.id}: Tuya BLE session failed: ${e.message ?: e::class.java.simpleName}",
                         )
-                        healthy = false
                         onLinkStatus(DeviceLinkStatus(device.id, DeviceLinkState.Disconnected, mac, errorMessage = e.message))
                     }
                     if (!autoReconnect) break
