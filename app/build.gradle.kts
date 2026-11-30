@@ -38,6 +38,7 @@ android {
             if (releaseSigningConfig?.storeFile != null) {
                 signingConfig = releaseSigningConfig
             }
+            isDebuggable = false
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
