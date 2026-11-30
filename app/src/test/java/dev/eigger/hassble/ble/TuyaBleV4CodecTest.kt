@@ -237,6 +237,42 @@ class TuyaBleV4CodecTest {
     }
 
     @Test
+    fun `device info timeout becomes a failed poll instead of cancelling the BLE service`() = runBlocking {
+        val config = TuyaBleV4Config(
+            localKey = "1234567890123456",
+            pair = false,
+        )
+        val sessionRandom = byteArrayOf(10, 11, 12, 13, 14, 15)
+        val loginKey = TuyaBleV4Codec.deriveLoginKey(config.localKey)
+        val sessionKey = TuyaBleV4Codec.deriveSessionKey(config.localKey, sessionRandom)
+        val fake = TuyaFakeSession(
+            loginKey,
+            sessionKey,
+            sessionRandom,
+            respondToDeviceInfo = false,
+        )
+
+        var failure: Throwable? = null
+        try {
+            TuyaBleV4Client().read(
+                session = fake,
+                config = config,
+                responseTimeoutMs = 50,
+                reportTimeoutMs = 100,
+            )
+        } catch (e: Throwable) {
+            failure = e
+        }
+
+        assertTrue("A missing DEVICE_INFO response must fail the poll", failure is IllegalStateException)
+        assertTrue(
+            "The timeout must be reported as a protocol error, not service cancellation",
+            failure?.message?.contains("Timed out waiting for Tuya response") == true,
+        )
+        assertEquals(listOf(TuyaBleV4Codec.CMD_DEVICE_INFO), fake.seenCommands)
+    }
+
+    @Test
     fun `client waits for notification subscription before first Tuya write`() = runBlocking {
         val config = TuyaBleV4Config(
             localKey = "1234567890123456",
@@ -302,6 +338,7 @@ class TuyaBleV4CodecTest {
         private val sessionKey: ByteArray,
         private val sessionRandom: ByteArray,
         private val stateQueryReportAfter: Int = 1,
+        private val respondToDeviceInfo: Boolean = true,
         private val notificationSetupGate: CompletableDeferred<Unit>? = null,
         private val notificationSetupStarted: CompletableDeferred<Unit>? = null,
     ) : GattPollSession {
@@ -325,6 +362,7 @@ class TuyaBleV4CodecTest {
             seenCommands += frame.command
             val (command, responseData, key, flag) = when (frame.command) {
                 TuyaBleV4Codec.CMD_DEVICE_INFO -> {
+                    if (!respondToDeviceInfo) return
                     val data = ByteArray(96).apply {
                         this[2] = 4
                         this[3] = 2
