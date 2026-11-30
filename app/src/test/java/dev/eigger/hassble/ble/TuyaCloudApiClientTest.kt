@@ -17,6 +17,10 @@ class TuyaCloudApiClientTest {
             "https://openapi-weaz.tuyaeu.com",
             TuyaCloudApiClient.normalizeBaseUrl("https://openapi-weaz.tuyaeu.com"),
         )
+        assertEquals(
+            "https://openapi-sg.iotbing.com",
+            TuyaCloudApiClient.normalizeBaseUrl("https://openapi-sg.iotbing.com"),
+        )
     }
 
     @Test
