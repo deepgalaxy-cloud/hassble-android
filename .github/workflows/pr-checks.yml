@@ -22,14 +22,14 @@ jobs:
         run: chmod +x gradlew
 
       - name: Lint
-        run: ./gradlew lintDebug
+        run: ./gradlew lintPrivate
 
       - name: Upload Lint Report
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: lint-report
-          path: app/build/reports/lint-results-debug.html
+          path: app/build/reports/lint-results-private.html
           if-no-files-found: ignore
 
   test:
@@ -75,13 +75,34 @@ jobs:
       - name: Grant Execute Permission for Gradlew
         run: chmod +x gradlew
 
-      - name: Assemble Debug and Release APKs
-        run: ./gradlew assembleDebug assembleRelease
+      - name: Assemble private APK
+        run: ./gradlew assemblePrivate
 
-      - name: Upload Debug APK
+      - name: Verify private APK is signed and not debuggable
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find app/build/outputs/apk/private -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -n "$APK"
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK_ROOT"
+
+          APKANALYZER="$(find "$SDK_ROOT" -type f -name apkanalyzer | sort -V | tail -n1)"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n1)"
+          test -x "$APKANALYZER"
+          test -x "$APKSIGNER"
+
+          DEBUGGABLE="$("$APKANALYZER" manifest debuggable "$APK")"
+          echo "Manifest debuggable=$DEBUGGABLE"
+          test "$DEBUGGABLE" = "false"
+
+          "$APKSIGNER" verify --verbose "$APK"
+
+      - name: Upload private APK
         uses: actions/upload-artifact@v7
         with:
-          name: HassBle-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: HassBle-private-apk
+          path: app/build/outputs/apk/private/*.apk
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30

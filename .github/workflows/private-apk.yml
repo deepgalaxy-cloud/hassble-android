@@ -1,0 +1,61 @@
+name: Private APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build non-debuggable private APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout selected branch
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Build, test, and lint
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew --no-daemon clean testDebugUnitTest lintPrivate assemblePrivate
+
+      - name: Verify APK is signed and not debuggable
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find app/build/outputs/apk/private -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -n "$APK"
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK_ROOT"
+
+          APKANALYZER="$(find "$SDK_ROOT" -type f -name apkanalyzer | sort -V | tail -n1)"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n1)"
+          test -x "$APKANALYZER"
+          test -x "$APKSIGNER"
+
+          DEBUGGABLE="$("$APKANALYZER" manifest debuggable "$APK")"
+          echo "Manifest debuggable=$DEBUGGABLE"
+          test "$DEBUGGABLE" = "false"
+
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+
+          sha256sum "$APK" | tee "$APK.sha256"
+
+      - name: Upload private APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: HassBle-private-apk
+          path: |
+            app/build/outputs/apk/private/*.apk
+            app/build/outputs/apk/private/*.sha256
+          if-no-files-found: error
+          retention-days: 30
