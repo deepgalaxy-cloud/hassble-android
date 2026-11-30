@@ -34,6 +34,10 @@ class HassSettingsRepository(private val context: Context) {
         private val KEY_HA_TOKEN_LAST_REFRESHED = longPreferencesKey("ha_token_last_refreshed")
         private val KEY_GIT_URL = stringPreferencesKey("git_url")
         private val KEY_GIT_TOKEN = stringPreferencesKey("git_token")
+        private val KEY_TUYA_CLOUD_BASE_URL = stringPreferencesKey("tuya_cloud_base_url")
+        private val KEY_TUYA_CLOUD_ACCESS_ID = stringPreferencesKey("tuya_cloud_access_id")
+        private val KEY_TUYA_CLOUD_ACCESS_SECRET = stringPreferencesKey("tuya_cloud_access_secret")
+        private val KEY_TUYA_CREDENTIAL_OVERRIDES = stringPreferencesKey("tuya_credential_overrides")
         private val KEY_BOUND_DEVICES = stringPreferencesKey("bound_devices")
         private val KEY_START_ON_BOOT = booleanPreferencesKey("start_on_boot")
         private val KEY_ALLOW_AUTOMATION = booleanPreferencesKey("allow_automation")
@@ -91,6 +95,16 @@ class HassSettingsRepository(private val context: Context) {
 
     val gitToken: Flow<String?> = context.dataStore.data.map { prefs ->
         prefs[KEY_GIT_TOKEN]?.let { CredentialCipher.decrypt(it, KEY_GIT_TOKEN.name) }
+    }
+
+    val tuyaCloudSettings: Flow<TuyaCloudSettings> = context.dataStore.data.map { prefs ->
+        TuyaCloudSettings(
+            baseUrl = prefs[KEY_TUYA_CLOUD_BASE_URL].orEmpty(),
+            accessId = prefs[KEY_TUYA_CLOUD_ACCESS_ID]
+                ?.let { CredentialCipher.decrypt(it, KEY_TUYA_CLOUD_ACCESS_ID.name) }.orEmpty(),
+            accessSecret = prefs[KEY_TUYA_CLOUD_ACCESS_SECRET]
+                ?.let { CredentialCipher.decrypt(it, KEY_TUYA_CLOUD_ACCESS_SECRET.name) }.orEmpty(),
+        )
     }
 
     val boundDevices: Flow<Map<String, String>> = context.dataStore.data.map { prefs ->
@@ -312,6 +326,51 @@ class HassSettingsRepository(private val context: Context) {
             } else {
                 prefs.remove(KEY_GIT_TOKEN)
             }
+        }
+    }
+
+    suspend fun saveTuyaCloudSettings(settings: TuyaCloudSettings) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_TUYA_CLOUD_BASE_URL] = settings.baseUrl.trim().trimEnd('/')
+            prefs[KEY_TUYA_CLOUD_ACCESS_ID] =
+                CredentialCipher.encrypt(settings.accessId.trim(), KEY_TUYA_CLOUD_ACCESS_ID.name)
+            prefs[KEY_TUYA_CLOUD_ACCESS_SECRET] =
+                CredentialCipher.encrypt(settings.accessSecret.trim(), KEY_TUYA_CLOUD_ACCESS_SECRET.name)
+        }
+    }
+
+    suspend fun getTuyaCredentialOverride(deviceId: String): TuyaCredentialOverride? {
+        val prefs = context.dataStore.data.first()
+        val stored = runCatching {
+            json.decodeFromString(
+                MapSerializer(String.serializer(), String.serializer()),
+                prefs[KEY_TUYA_CREDENTIAL_OVERRIDES] ?: "{}",
+            )
+        }.getOrDefault(emptyMap())
+        val encrypted = stored[deviceId] ?: return null
+        val plaintext = CredentialCipher.decrypt(encrypted, "tuya_credential_override:$deviceId")
+        return runCatching {
+            json.decodeFromString(TuyaCredentialOverride.serializer(), plaintext)
+        }.getOrNull()
+    }
+
+    suspend fun saveTuyaCredentialOverride(deviceId: String, override: TuyaCredentialOverride) {
+        require(deviceId.isNotBlank())
+        val associatedName = "tuya_credential_override:$deviceId"
+        val encrypted = CredentialCipher.encrypt(
+            json.encodeToString(TuyaCredentialOverride.serializer(), override),
+            associatedName,
+        )
+        context.dataStore.edit { prefs ->
+            val current = runCatching {
+                json.decodeFromString(
+                    MapSerializer(String.serializer(), String.serializer()),
+                    prefs[KEY_TUYA_CREDENTIAL_OVERRIDES] ?: "{}",
+                )
+            }.getOrDefault(emptyMap()).toMutableMap()
+            current[deviceId] = encrypted
+            prefs[KEY_TUYA_CREDENTIAL_OVERRIDES] =
+                json.encodeToString(MapSerializer(String.serializer(), String.serializer()), current)
         }
     }
 
