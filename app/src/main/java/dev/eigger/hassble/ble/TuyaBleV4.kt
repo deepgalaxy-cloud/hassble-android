@@ -443,10 +443,6 @@ object TuyaBleV4Codec {
 class TuyaBleV4Client(
     private val log: (String) -> Unit = {},
 ) {
-    // Tuya's firmware has a separate 4-bit transport-frame counter. It starts at
-    // zero and advances once per complete Tuya frame, independently of send_sn.
-    private var nextFrameSequence = 0
-
     suspend fun read(
         session: GattPollSession,
         config: TuyaBleV4Config,
@@ -478,8 +474,9 @@ class TuyaBleV4Client(
             ackSequence: Long = 0L,
         ): Long {
             val sequence = nextSequence++
-            val frameSequence = nextFrameSequence
-            nextFrameSequence = (nextFrameSequence + 1) and 0x0F
+            // Preserve the frame header used by the earlier successful handshake:
+            // its 4-bit sequence follows the Tuya command sequence (first frame = 1).
+            val frameSequence = sequence.toInt() and 0x0F
             val packets = TuyaBleV4Codec.buildCommandPackets(
                 command = command,
                 data = data,
