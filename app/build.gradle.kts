@@ -17,27 +17,8 @@ android {
         versionName = "1.8.11"
     }
 
-    signingConfigs {
-        create("release") {
-            val keystoreFile = System.getenv("KEYSTORE_FILE")
-            val keystorePass = System.getenv("KEYSTORE_PASS")
-            val keyAlias = System.getenv("KEY_ALIAS")
-            val keyPass = System.getenv("KEY_PASS")
-            if (keystoreFile != null && keystorePass != null && keyAlias != null && keyPass != null) {
-                storeFile = file(keystoreFile)
-                storePassword = keystorePass
-                this.keyAlias = keyAlias
-                keyPassword = keyPass
-            }
-        }
-    }
-
     buildTypes {
         release {
-            val releaseSigningConfig = signingConfigs.findByName("release")
-            if (releaseSigningConfig?.storeFile != null) {
-                signingConfig = releaseSigningConfig
-            }
             isDebuggable = false
             isMinifyEnabled = false
             proguardFiles(
@@ -45,7 +26,14 @@ android {
                 "proguard-rules.pro",
             )
         }
+        create("private") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            isDebuggable = false
+            isMinifyEnabled = false
+        }
     }
+
     applicationVariants.all {
         val variant = this
         variant.outputs.all {
@@ -66,7 +54,7 @@ android {
     }
     packaging {
         jniLibs {
-            // datastore-preferences가 포함하는 네이티브 라이브러리:
+            // datastore-preferences가 포함하는 네이티ve 라이브러리:
             // NDK strip 툴이 처리하지 못해 경고가 발생하므로 suppress
             keepDebugSymbols += "**/libdatastore_shared_counter.so"
         }
@@ -97,13 +85,13 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
-// AAB(Android App Bundle) 출력 파일명을 APK와 동일한 형식으로 맞춘다.
-// ApkVariantOutput API는 AAB에 적용되지 않으므로 bundleXxx 태스크 완료 후 rename.
-// 결과: HassBle-v0.3.21-release.aab / HassBle-v0.3.21-debug.aab
+// AAB(Android App Bundle) output filename follows the APK naming convention.
+// ApkVariantOutput does not apply to AAB, so rename after bundle task completion.
 tasks.whenTaskAdded {
-    if (name.startsWith("bundle") && (name.endsWith("Release") || name.endsWith("Debug"))) {
+    if (name.startsWith("bundle") && (name.endsWith("Release") || name.endsWith("Debug") || name.endsWith("Private"))) {
         val buildTypeName = when {
             name.endsWith("Release") -> "release"
+            name.endsWith("Private") -> "private"
             else -> "debug"
         }
         doLast {
