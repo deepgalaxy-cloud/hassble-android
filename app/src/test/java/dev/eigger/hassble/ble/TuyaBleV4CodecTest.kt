@@ -230,6 +230,7 @@ class TuyaBleV4CodecTest {
 
         assertEquals(62L, values[3])
         assertEquals(listOf(0x0000, 0x0001, 0x0003, 0x8006), fake.seenCommands)
+        assertEquals(listOf(0x40, 0x41, 0x42, 0x43), fake.outgoingFrameHeaders)
         assertArrayEquals(
             byteArrayOf(0, 0, 0, 1, 0, 0, 0, 0),
             fake.dpReportAcknowledgements.single(),
@@ -346,6 +347,7 @@ class TuyaBleV4CodecTest {
         private val assembler = TuyaBleV4Codec.FragmentAssembler()
         private var notificationSetupComplete = false
         val seenCommands = mutableListOf<Int>()
+        val outgoingFrameHeaders = mutableListOf<Int>()
         val dpReportAcknowledgements = mutableListOf<ByteArray>()
 
         override suspend fun notifications(): Flow<ByteArray> {
@@ -357,6 +359,9 @@ class TuyaBleV4CodecTest {
 
         override suspend fun write(bytes: ByteArray, withResponse: Boolean) {
             check(notificationSetupComplete) { "GATT write happened before notification subscription completed" }
+            if (bytes.isNotEmpty() && bytes[0].toInt() == 0 && bytes.size >= 3) {
+                outgoingFrameHeaders += bytes[2].toInt() and 0xFF
+            }
             val envelope = assembler.add(bytes) ?: return
             val frame = TuyaBleV4Codec.decryptEnvelope(envelope, loginKey, sessionKey)
             seenCommands += frame.command
