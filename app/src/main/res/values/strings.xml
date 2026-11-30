@@ -384,4 +384,15 @@
     <string name="tasker_enable_automation">Allow automation apps</string>
     <string name="tasker_save">Save</string>
     <string name="tasker_wait_note">Turn on \"Wait for completion\" in Tasker to continue only after the gateway is ready or the poll has finished.</string>
+
+    <string name="tuya_cloud_settings_title">Tuya Cloud key recovery</string>
+    <string name="tuya_cloud_settings_hint">Optional but recommended. When a Tuya BLE authentication or pairing failure suggests the device credentials changed, HassBle checks Tuya Cloud and retries with the latest local key and UUID. Cloud credentials and refreshed BLE credentials are encrypted locally with Android Keystore and are never written to YAML.</string>
+    <string name="tuya_cloud_api_endpoint">Tuya Cloud API endpoint</string>
+    <string name="tuya_cloud_endpoint_hint">Use the HTTPS API host shown for your Tuya Cloud project data center (for example, https://openapi.tuyaus.com). Only official Tuya regional domains are accepted.</string>
+    <string name="tuya_cloud_access_id">Access ID (Client ID)</string>
+    <string name="tuya_cloud_access_secret">Access Secret (Client Secret)</string>
+    <string name="tuya_cloud_save">Save Tuya Cloud credentials</string>
+    <string name="tuya_cloud_saved">Tuya Cloud credentials saved securely on this phone.</string>
+    <string name="tuya_cloud_invalid_endpoint">Enter a valid official Tuya HTTPS API endpoint.</string>
+    <string name="tuya_cloud_credentials_required">Enter both the Tuya Access ID and Access Secret.</string>
 </resources>
