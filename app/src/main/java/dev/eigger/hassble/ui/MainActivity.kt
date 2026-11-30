@@ -133,6 +133,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import dev.eigger.hassble.ble.BindScanFilter
 import dev.eigger.hassble.ble.ScanPermissions
+import dev.eigger.hassble.ble.TuyaCloudApiClient
 import dev.eigger.hassble.ble.DiscoveredAdvInstance
 import dev.eigger.hassble.ble.SensorLastValue
 import dev.eigger.hassble.config.AdvertisementInstanceMode
@@ -146,6 +147,7 @@ import dev.eigger.hassble.config.DeviceConfig
 import dev.eigger.hassble.config.GatewayConfig
 import dev.eigger.hassble.config.HassBleDefaults
 import dev.eigger.hassble.config.HassSettingsRepository
+import dev.eigger.hassble.config.TuyaCloudSettings
 import dev.eigger.hassble.config.ObdPresetStore
 import dev.eigger.hassble.config.ValidationIssue
 import dev.eigger.hassble.config.ValidationLevel
@@ -261,6 +263,7 @@ private fun HomeScreen() {
     val haTokenLastRefreshed by repository.haTokenLastRefreshed.collectAsState(initial = 0L)
     val savedGitUrl by repository.gitUrl.collectAsState(initial = "")
     val savedGitToken by repository.gitToken.collectAsState(initial = "")
+    val savedTuyaCloudSettings by repository.tuyaCloudSettings.collectAsState(initial = TuyaCloudSettings())
     val boundDevices by repository.boundDevices.collectAsState(initial = emptyMap())
     val enabledSensors by repository.enabledSensors.collectAsState(initial = emptySet())
     val enabledSensorsInitialized by repository.enabledSensorsInitialized.collectAsState(initial = false)
@@ -291,6 +294,9 @@ private fun HomeScreen() {
     var gitRepoInput by remember { mutableStateOf("") }
     var gitBranchInput by remember { mutableStateOf(HassBleDefaults.DEFAULT_BRANCH) }
     var gitTokenInput by remember { mutableStateOf("") }
+    var tuyaCloudBaseUrlInput by remember { mutableStateOf("") }
+    var tuyaCloudAccessIdInput by remember { mutableStateOf("") }
+    var tuyaCloudAccessSecretInput by remember { mutableStateOf("") }
     var settingsLoaded by remember { mutableStateOf(false) }
 
     val gitUrlInput = remember(gitRepoInput, gitBranchInput) {
@@ -315,6 +321,11 @@ private fun HomeScreen() {
             }
         }
         gitTokenInput = savedGitToken ?: ""
+    }
+    LaunchedEffect(savedTuyaCloudSettings) {
+        tuyaCloudBaseUrlInput = savedTuyaCloudSettings.baseUrl
+        tuyaCloudAccessIdInput = savedTuyaCloudSettings.accessId
+        tuyaCloudAccessSecretInput = savedTuyaCloudSettings.accessSecret
     }
 
     LaunchedEffect(urlInput, tokenInput) {
@@ -648,6 +659,38 @@ private fun HomeScreen() {
                     },
                     haRefreshToken = savedHaRefreshToken,
                     haTokenLastRefreshed = haTokenLastRefreshed,
+                    tuyaCloudBaseUrl = tuyaCloudBaseUrlInput,
+                    tuyaCloudAccessId = tuyaCloudAccessIdInput,
+                    tuyaCloudAccessSecret = tuyaCloudAccessSecretInput,
+                    onTuyaCloudBaseUrlChange = { tuyaCloudBaseUrlInput = it },
+                    onTuyaCloudAccessIdChange = { tuyaCloudAccessIdInput = it },
+                    onTuyaCloudAccessSecretChange = { tuyaCloudAccessSecretInput = it },
+                    onSaveTuyaCloudSettings = {
+                        val endpoint = runCatching {
+                            TuyaCloudApiClient.normalizeBaseUrl(tuyaCloudBaseUrlInput)
+                        }
+                        when {
+                            endpoint.isFailure -> Toast.makeText(
+                                context,
+                                endpoint.exceptionOrNull()?.message ?: context.getString(R.string.tuya_cloud_invalid_endpoint),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                            tuyaCloudAccessIdInput.isBlank() || tuyaCloudAccessSecretInput.isBlank() ->
+                                Toast.makeText(context, context.getString(R.string.tuya_cloud_credentials_required), Toast.LENGTH_LONG).show()
+                            else -> scope.launch {
+                                val normalizedEndpoint = endpoint.getOrThrow()
+                                repository.saveTuyaCloudSettings(
+                                    TuyaCloudSettings(
+                                        baseUrl = normalizedEndpoint,
+                                        accessId = tuyaCloudAccessIdInput,
+                                        accessSecret = tuyaCloudAccessSecretInput,
+                                    ),
+                                )
+                                tuyaCloudBaseUrlInput = normalizedEndpoint
+                                Toast.makeText(context, context.getString(R.string.tuya_cloud_saved), Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
                     onClearOAuth = {
                         scope.launch {
                             repository.clearHaRefreshToken()
@@ -1084,6 +1127,13 @@ private fun GatewayTabContent(
     onScanModeChange: (dev.eigger.hassble.config.BleScanModeOption) -> Unit,
     isBatteryIgnored: Boolean,
     onShowOnboarding: () -> Unit,
+    tuyaCloudBaseUrl: String,
+    tuyaCloudAccessId: String,
+    tuyaCloudAccessSecret: String,
+    onTuyaCloudBaseUrlChange: (String) -> Unit,
+    onTuyaCloudAccessIdChange: (String) -> Unit,
+    onTuyaCloudAccessSecretChange: (String) -> Unit,
+    onSaveTuyaCloudSettings: () -> Unit,
     onStartGateway: () -> Unit,
     onStopGateway: () -> Unit,
 ) {
@@ -1334,6 +1384,16 @@ private fun GatewayTabContent(
             }
         }
 
+        TuyaCloudSettingsSection(
+            baseUrl = tuyaCloudBaseUrl,
+            accessId = tuyaCloudAccessId,
+            accessSecret = tuyaCloudAccessSecret,
+            onBaseUrlChange = onTuyaCloudBaseUrlChange,
+            onAccessIdChange = onTuyaCloudAccessIdChange,
+            onAccessSecretChange = onTuyaCloudAccessSecretChange,
+            onSave = onSaveTuyaCloudSettings,
+        )
+
         val readiness = computeGatewayReadiness(
             urlInput = urlInput,
             tokenInput = tokenInput,
@@ -1482,6 +1542,75 @@ private fun GatewayTabContent(
         }
 
         Spacer(modifier = Modifier.height(8.dp))
+    }
+}
+
+
+@Composable
+private fun TuyaCloudSettingsSection(
+    baseUrl: String,
+    accessId: String,
+    accessSecret: String,
+    onBaseUrlChange: (String) -> Unit,
+    onAccessIdChange: (String) -> Unit,
+    onAccessSecretChange: (String) -> Unit,
+    onSave: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.tuya_cloud_settings_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = stringResource(R.string.tuya_cloud_settings_hint),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+            )
+            OutlinedTextField(
+                value = baseUrl,
+                onValueChange = onBaseUrlChange,
+                label = { Text(stringResource(R.string.tuya_cloud_api_endpoint)) },
+                placeholder = { Text("https://openapi.tuyaus.com") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            Text(
+                text = stringResource(R.string.tuya_cloud_endpoint_hint),
+                color = Color.Gray,
+                fontSize = 11.sp,
+            )
+            OutlinedTextField(
+                value = accessId,
+                onValueChange = onAccessIdChange,
+                label = { Text(stringResource(R.string.tuya_cloud_access_id)) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            OutlinedTextField(
+                value = accessSecret,
+                onValueChange = onAccessSecretChange,
+                label = { Text(stringResource(R.string.tuya_cloud_access_secret)) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            )
+            Button(
+                onClick = onSave,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.tuya_cloud_save))
+            }
+        }
     }
 }
 
