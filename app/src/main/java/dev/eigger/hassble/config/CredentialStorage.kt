@@ -107,6 +107,8 @@ internal class CredentialEncryptionMigration : DataMigration<Preferences> {
         stringPreferencesKey("ha_token"),
         stringPreferencesKey("ha_refresh_token"),
         stringPreferencesKey("git_token"),
+        stringPreferencesKey("tuya_cloud_access_id"),
+        stringPreferencesKey("tuya_cloud_access_secret"),
     )
 
     override suspend fun shouldMigrate(currentData: Preferences): Boolean =
