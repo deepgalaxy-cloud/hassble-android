@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import dev.eigger.hassble.config.DeviceConfig
+import dev.eigger.hassble.config.HassSettingsRepository
+import dev.eigger.hassble.config.TuyaCredentialOverride
 import dev.eigger.hassble.config.SensorConfig
 import dev.eigger.hassble.config.Source
 import dev.eigger.hassble.config.SourceField
@@ -22,6 +24,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -593,6 +596,10 @@ class NordicGattNotifySource(
     private val onLinkStatus: (DeviceLinkStatus) -> Unit = {},
 ) : GattNotifySource {
     private val activeConnections = ConcurrentHashMap<String, ClientBleGatt>()
+    private val lastTuyaCredentialRefreshAttemptMs = ConcurrentHashMap<String, Long>()
+    private companion object {
+        const val TUYA_CREDENTIAL_REFRESH_COOLDOWN_MS = 15 * 60_000L
+    }
 
     // BLUETOOTH_CONNECT is required for ClientBleGatt.connect() on API 31+. The app requests it
     // as part of its startup permission flow before the gateway service is allowed to run, and
@@ -613,14 +620,32 @@ class NordicGattNotifySource(
         val tuyaBleV4 = device.gatt.tuyaBleV4
         if (tuyaBleV4 != null) {
             require(poll == null) { "gatt.poll and gatt.tuya_ble_v4 cannot be enabled together" }
-            val intervalMs = parseDurationMs(tuyaBleV4.interval, 60_000L).coerceAtLeast(GattPoller.MIN_DELAY_MS)
+            val intervalMs = parseDurationMs(tuyaBleV4.interval, 300_000L).coerceAtLeast(GattPoller.MIN_DELAY_MS)
             val responseTimeoutMs = parseDurationMs(tuyaBleV4.responseTimeout, 20_000L)
             val reportTimeoutMs = parseDurationMs(tuyaBleV4.reportTimeout, 20_000L)
             val lock = deviceLocks.getOrPut(device.id) { Mutex() }
+            val settingsRepository = HassSettingsRepository(context)
+            val cloudKeyClient = TuyaCloudApiClient()
             val tuyaClient = TuyaBleV4Client { message ->
                 Log.d(TAG, "Tuya BLE ${device.id}: $message")
                 LiveEventLogger.log(LogType.LINK, "device=${device.id}: Tuya BLE $message")
             }
+
+            suspend fun readOnce(config: dev.eigger.hassble.config.TuyaBleV4Config): Map<Int, TuyaBleDataPoint> {
+                val session = NordicPollLink(device, mac).open()
+                try {
+                    onLinkStatus(DeviceLinkStatus(device.id, DeviceLinkState.Connected, mac))
+                    return tuyaClient.read(
+                        session = session,
+                        config = config,
+                        responseTimeoutMs = responseTimeoutMs,
+                        reportTimeoutMs = reportTimeoutMs,
+                    )
+                } finally {
+                    session.close()
+                }
+            }
+
             var healthy = false
             try {
                 while (currentCoroutineContext().isActive) {
@@ -628,30 +653,87 @@ class NordicGattNotifySource(
                     try {
                         if (!healthy) waitForDevice()
                         onLinkStatus(DeviceLinkStatus(device.id, DeviceLinkState.Connecting, mac))
-                        lock.withLock {
-                            val session = NordicPollLink(device, mac).open()
-                            try {
-                                onLinkStatus(DeviceLinkStatus(device.id, DeviceLinkState.Connected, mac))
-                                val values = tuyaClient.read(
-                                    session = session,
-                                    config = tuyaBleV4,
-                                    responseTimeoutMs = responseTimeoutMs,
-                                    reportTimeoutMs = reportTimeoutMs,
-                                )
-                                emitDownstream(
-                                    RawReading(
-                                        deviceId = device.id,
-                                        source = "gatt_notify",
-                                        rawHex = "",
-                                        tuyaDataPoints = values,
-                                    ),
-                                )
-                                healthy = true
-                                onLinkStatus(DeviceLinkStatus(device.id, DeviceLinkState.Idle, mac, System.currentTimeMillis()))
-                            } finally {
-                                session.close()
-                            }
+                        val savedOverride = settingsRepository.getTuyaCredentialOverride(device.id)
+                        val activeConfig = if (savedOverride != null) {
+                            tuyaBleV4.copy(
+                                localKey = savedOverride.localKey,
+                                uuid = savedOverride.uuid ?: tuyaBleV4.uuid,
+                            )
+                        } else {
+                            tuyaBleV4
                         }
+
+                        val values = try {
+                            lock.withLock { readOnce(activeConfig) }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            val canRefresh = tuyaBleV4.cloudDeviceId != null &&
+                                (e.message?.contains("Timed out waiting for Tuya response command=0x0000") == true ||
+                                    e.message?.contains("Tuya PAIR rejected") == true)
+                            if (!canRefresh) throw e
+
+                            val now = System.currentTimeMillis()
+                            val lastAttempt = lastTuyaCredentialRefreshAttemptMs[device.id] ?: 0L
+                            if (now - lastAttempt < TUYA_CREDENTIAL_REFRESH_COOLDOWN_MS) {
+                                throw e
+                            }
+                            lastTuyaCredentialRefreshAttemptMs[device.id] = now
+
+                            val cloudSettings = settingsRepository.tuyaCloudSettings.first()
+                            if (!cloudSettings.isConfigured) {
+                                LiveEventLogger.log(
+                                    LogType.LINK,
+                                    "device=${device.id}: automatic Tuya credential recovery is not configured; add Tuya Cloud Access ID/Secret and API endpoint in Gateway settings",
+                                )
+                                throw e
+                            }
+
+                            LiveEventLogger.log(
+                                LogType.LINK,
+                                "device=${device.id}: Tuya authentication failed; checking Cloud for rotated BLE credentials",
+                            )
+                            val fresh = cloudKeyClient.getDeviceCredentials(
+                                settings = cloudSettings,
+                                deviceId = tuyaBleV4.cloudDeviceId,
+                            )
+                            val updatedConfig = activeConfig.copy(
+                                localKey = fresh.localKey,
+                                uuid = fresh.uuid ?: activeConfig.uuid,
+                            )
+                            if (updatedConfig.localKey == activeConfig.localKey &&
+                                updatedConfig.uuid == activeConfig.uuid) {
+                                LiveEventLogger.log(
+                                    LogType.LINK,
+                                    "device=${device.id}: Tuya Cloud credentials match the saved values; no key rotation was found",
+                                )
+                                throw e
+                            }
+
+                            settingsRepository.saveTuyaCredentialOverride(
+                                device.id,
+                                TuyaCredentialOverride(
+                                    localKey = updatedConfig.localKey,
+                                    uuid = updatedConfig.uuid,
+                                ),
+                            )
+                            LiveEventLogger.log(
+                                LogType.LINK,
+                                "device=${device.id}: refreshed Tuya BLE credentials stored encrypted on this phone; retrying with a new GATT session",
+                            )
+                            lock.withLock { readOnce(updatedConfig) }
+                        }
+
+                        emitDownstream(
+                            RawReading(
+                                deviceId = device.id,
+                                source = "gatt_notify",
+                                rawHex = "",
+                                tuyaDataPoints = values,
+                            ),
+                        )
+                        healthy = true
+                        onLinkStatus(DeviceLinkStatus(device.id, DeviceLinkState.Idle, mac, System.currentTimeMillis()))
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: DownstreamException) {
