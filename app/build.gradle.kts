@@ -54,8 +54,8 @@ android {
     }
     packaging {
         jniLibs {
-            // datastore-preferences가 포함하는 네이티ve 라이브러리:
-            // NDK strip 툴이 처리하지 못해 경고가 발생하므로 suppress
+            // Native library included by datastore-preferences.
+            // Keep its debug symbols to avoid an NDK strip warning.
             keepDebugSymbols += "**/libdatastore_shared_counter.so"
         }
     }
