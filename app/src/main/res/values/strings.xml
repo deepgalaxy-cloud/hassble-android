@@ -395,4 +395,6 @@
     <string name="tuya_cloud_saved">Tuya Cloud credentials saved securely on this phone.</string>
     <string name="tuya_cloud_invalid_endpoint">Enter a valid official Tuya HTTPS API endpoint.</string>
     <string name="tuya_cloud_credentials_required">Enter both the Tuya Access ID and Access Secret.</string>
+    <string name="tuya_cloud_verified">Tuya Cloud connection verified for %1$d device(s). %2$d rotated credential set(s) synchronized securely.</string>
+    <string name="tuya_cloud_saved_test_failed">Tuya Cloud settings were saved, but the test failed: %1$s. Check your project permissions, API endpoint, and Access ID/Secret.</string>
 </resources>
