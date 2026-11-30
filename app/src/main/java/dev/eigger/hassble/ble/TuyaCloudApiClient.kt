@@ -10,7 +10,6 @@ import org.json.JSONObject
 import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -146,9 +145,17 @@ class TuyaCloudApiClient(
             }
             val host = uri.host?.lowercase(Locale.US)
                 ?: throw IllegalArgumentException("Tuya API endpoint has no hostname")
-            val trustedDomains = listOf("tuyaus.com", "tuyaeu.com", "tuyacn.com", "tuyain.com", "tuya.com")
-            require(trustedDomains.any { host == it || host.endsWith(".$it") }) {
-                "Tuya API endpoint must use an official Tuya regional domain"
+            val trustedHosts = setOf(
+                "openapi.tuyacn.com",
+                "openapi.tuyaus.com",
+                "openapi-ueaz.tuyaus.com",
+                "openapi.tuyaeu.com",
+                "openapi-weaz.tuyaeu.com",
+                "openapi.tuyain.com",
+                "openapi-sg.iotbing.com",
+            )
+            require(host in trustedHosts) {
+                "Tuya API endpoint must use an official Tuya regional API host"
             }
             return "https://$host"
         }
