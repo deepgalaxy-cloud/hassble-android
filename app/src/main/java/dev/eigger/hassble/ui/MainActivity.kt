@@ -679,15 +679,60 @@ private fun HomeScreen() {
                                 Toast.makeText(context, context.getString(R.string.tuya_cloud_credentials_required), Toast.LENGTH_LONG).show()
                             else -> scope.launch {
                                 val normalizedEndpoint = endpoint.getOrThrow()
-                                repository.saveTuyaCloudSettings(
-                                    TuyaCloudSettings(
-                                        baseUrl = normalizedEndpoint,
-                                        accessId = tuyaCloudAccessIdInput,
-                                        accessSecret = tuyaCloudAccessSecretInput,
-                                    ),
+                                val cloudSettings = TuyaCloudSettings(
+                                    baseUrl = normalizedEndpoint,
+                                    accessId = tuyaCloudAccessIdInput,
+                                    accessSecret = tuyaCloudAccessSecretInput,
                                 )
+                                repository.saveTuyaCloudSettings(cloudSettings)
                                 tuyaCloudBaseUrlInput = normalizedEndpoint
-                                Toast.makeText(context, context.getString(R.string.tuya_cloud_saved), Toast.LENGTH_SHORT).show()
+
+                                val cloudProfiles = effectiveConfig?.devices.orEmpty().mapNotNull { device ->
+                                    device.gatt?.tuyaBleV4?.let { tuya ->
+                                        tuya.cloudDeviceId?.takeIf { it.isNotBlank() }?.let { cloudId ->
+                                            Triple(device.id, tuya, cloudId)
+                                        }
+                                    }
+                                }
+                                if (cloudProfiles.isEmpty()) {
+                                    Toast.makeText(context, context.getString(R.string.tuya_cloud_saved), Toast.LENGTH_SHORT).show()
+                                } else {
+                                    try {
+                                        val client = TuyaCloudApiClient()
+                                        var updated = 0
+                                        cloudProfiles.forEach { (deviceId, tuyaConfig, cloudId) ->
+                                            val fresh = client.getDeviceCredentials(cloudSettings, cloudId)
+                                            val saved = repository.getTuyaCredentialOverride(deviceId)
+                                            val currentKey = saved?.localKey ?: tuyaConfig.localKey
+                                            val currentUuid = saved?.uuid ?: tuyaConfig.uuid
+                                            if (fresh.localKey != currentKey ||
+                                                (fresh.uuid != null && fresh.uuid != currentUuid)) {
+                                                repository.saveTuyaCredentialOverride(
+                                                    deviceId,
+                                                    dev.eigger.hassble.config.TuyaCredentialOverride(
+                                                        localKey = fresh.localKey,
+                                                        uuid = fresh.uuid ?: currentUuid,
+                                                    ),
+                                                )
+                                                updated++
+                                            }
+                                        }
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.tuya_cloud_verified, cloudProfiles.size, updated),
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    } catch (e: Exception) {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(
+                                                R.string.tuya_cloud_saved_test_failed,
+                                                e.message ?: e::class.java.simpleName,
+                                            ),
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                                }
                             }
                         }
                     },
