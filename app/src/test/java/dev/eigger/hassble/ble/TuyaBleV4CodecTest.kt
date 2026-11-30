@@ -230,7 +230,7 @@ class TuyaBleV4CodecTest {
 
         assertEquals(62L, values[3])
         assertEquals(listOf(0x0000, 0x0001, 0x0003, 0x8006), fake.seenCommands)
-        assertEquals(listOf(0x40, 0x41, 0x42, 0x43), fake.outgoingFrameHeaders)
+        assertEquals(listOf(0x41, 0x42, 0x43, 0x44), fake.outgoingFrameHeaders)
         assertArrayEquals(
             byteArrayOf(0, 0, 0, 1, 0, 0, 0, 0),
             fake.dpReportAcknowledgements.single(),
