@@ -54,6 +54,25 @@ class BindScanFilterTest {
     }
 
     @Test
+    fun `Tuya FD50 is matched when it is reported as Service Data UUID`() {
+        val tuya = DeviceConfig(
+            id = "hc0102", name = "Tuya HC010-2", source = Source.gatt_notify,
+            gatt = GattConfig(
+                serviceUuid = "fd50",
+                notifyCharUuid = "00000002-0000-1001-8001-00805f9b07d0",
+                writeCharUuid = "00000001-0000-1001-8001-00805f9b07d0",
+            ),
+        )
+        // The binding scanner merges ScanRecord.serviceData UUID keys into this list.
+        assertTrue(
+            BindScanFilter.matches(
+                tuya, "AA:BB:CC:DD:EE:FF", "TY",
+                listOf("0000FD50-0000-1000-8000-00805F9B34FB"), noMfr,
+            ),
+        )
+    }
+
+    @Test
     fun `obd device uses obd service uuid`() {
         val d = DeviceConfig(id = "car", name = "Car", source = Source.obd, obd = ObdConfig(serviceUuid = "18F0"))
         assertTrue(BindScanFilter.matches(d, "A", "vLinker", listOf("000018F0-0000-1000-8000-00805F9B34FB"), noMfr))

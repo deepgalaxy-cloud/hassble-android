@@ -20,6 +20,8 @@ data class RawReading(
     val serviceDataHex: String? = null,
     val fullScanHex: String? = null,
     val isConnectable: Boolean? = null,
+    /** Parsed Tuya BLE datapoints; present only for gatt.tuya_ble_v4. */
+    val tuyaDataPoints: Map<Int, Any>? = null,
 )
 
 /** 경로 A: 광고 passive scan. match를 ScanFilter로 변환. */

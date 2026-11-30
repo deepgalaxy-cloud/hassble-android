@@ -101,6 +101,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -131,6 +132,8 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import dev.eigger.hassble.ble.BindScanFilter
+import dev.eigger.hassble.ble.ScanPermissions
+import dev.eigger.hassble.ble.TuyaCloudApiClient
 import dev.eigger.hassble.ble.DiscoveredAdvInstance
 import dev.eigger.hassble.ble.SensorLastValue
 import dev.eigger.hassble.config.AdvertisementInstanceMode
@@ -144,6 +147,7 @@ import dev.eigger.hassble.config.DeviceConfig
 import dev.eigger.hassble.config.GatewayConfig
 import dev.eigger.hassble.config.HassBleDefaults
 import dev.eigger.hassble.config.HassSettingsRepository
+import dev.eigger.hassble.config.TuyaCloudSettings
 import dev.eigger.hassble.config.ObdPresetStore
 import dev.eigger.hassble.config.ValidationIssue
 import dev.eigger.hassble.config.ValidationLevel
@@ -259,6 +263,7 @@ private fun HomeScreen() {
     val haTokenLastRefreshed by repository.haTokenLastRefreshed.collectAsState(initial = 0L)
     val savedGitUrl by repository.gitUrl.collectAsState(initial = "")
     val savedGitToken by repository.gitToken.collectAsState(initial = "")
+    val savedTuyaCloudSettings by repository.tuyaCloudSettings.collectAsState(initial = TuyaCloudSettings())
     val boundDevices by repository.boundDevices.collectAsState(initial = emptyMap())
     val enabledSensors by repository.enabledSensors.collectAsState(initial = emptySet())
     val enabledSensorsInitialized by repository.enabledSensorsInitialized.collectAsState(initial = false)
@@ -289,6 +294,9 @@ private fun HomeScreen() {
     var gitRepoInput by remember { mutableStateOf("") }
     var gitBranchInput by remember { mutableStateOf(HassBleDefaults.DEFAULT_BRANCH) }
     var gitTokenInput by remember { mutableStateOf("") }
+    var tuyaCloudBaseUrlInput by remember { mutableStateOf("") }
+    var tuyaCloudAccessIdInput by remember { mutableStateOf("") }
+    var tuyaCloudAccessSecretInput by remember { mutableStateOf("") }
     var settingsLoaded by remember { mutableStateOf(false) }
 
     val gitUrlInput = remember(gitRepoInput, gitBranchInput) {
@@ -313,6 +321,11 @@ private fun HomeScreen() {
             }
         }
         gitTokenInput = savedGitToken ?: ""
+    }
+    LaunchedEffect(savedTuyaCloudSettings) {
+        tuyaCloudBaseUrlInput = savedTuyaCloudSettings.baseUrl
+        tuyaCloudAccessIdInput = savedTuyaCloudSettings.accessId
+        tuyaCloudAccessSecretInput = savedTuyaCloudSettings.accessSecret
     }
 
     LaunchedEffect(urlInput, tokenInput) {
@@ -646,6 +659,83 @@ private fun HomeScreen() {
                     },
                     haRefreshToken = savedHaRefreshToken,
                     haTokenLastRefreshed = haTokenLastRefreshed,
+                    tuyaCloudBaseUrl = tuyaCloudBaseUrlInput,
+                    tuyaCloudAccessId = tuyaCloudAccessIdInput,
+                    tuyaCloudAccessSecret = tuyaCloudAccessSecretInput,
+                    onTuyaCloudBaseUrlChange = { tuyaCloudBaseUrlInput = it },
+                    onTuyaCloudAccessIdChange = { tuyaCloudAccessIdInput = it },
+                    onTuyaCloudAccessSecretChange = { tuyaCloudAccessSecretInput = it },
+                    onSaveTuyaCloudSettings = {
+                        val endpoint = runCatching {
+                            TuyaCloudApiClient.normalizeBaseUrl(tuyaCloudBaseUrlInput)
+                        }
+                        when {
+                            endpoint.isFailure -> Toast.makeText(
+                                context,
+                                endpoint.exceptionOrNull()?.message ?: context.getString(R.string.tuya_cloud_invalid_endpoint),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                            tuyaCloudAccessIdInput.isBlank() || tuyaCloudAccessSecretInput.isBlank() ->
+                                Toast.makeText(context, context.getString(R.string.tuya_cloud_credentials_required), Toast.LENGTH_LONG).show()
+                            else -> scope.launch {
+                                val normalizedEndpoint = endpoint.getOrThrow()
+                                val cloudSettings = TuyaCloudSettings(
+                                    baseUrl = normalizedEndpoint,
+                                    accessId = tuyaCloudAccessIdInput,
+                                    accessSecret = tuyaCloudAccessSecretInput,
+                                )
+                                repository.saveTuyaCloudSettings(cloudSettings)
+                                tuyaCloudBaseUrlInput = normalizedEndpoint
+
+                                val cloudProfiles = effectiveConfig?.devices.orEmpty().mapNotNull { device ->
+                                    device.gatt?.tuyaBleV4?.let { tuya ->
+                                        tuya.cloudDeviceId?.takeIf { it.isNotBlank() }?.let { cloudId ->
+                                            Triple(device.id, tuya, cloudId)
+                                        }
+                                    }
+                                }
+                                if (cloudProfiles.isEmpty()) {
+                                    Toast.makeText(context, context.getString(R.string.tuya_cloud_saved), Toast.LENGTH_SHORT).show()
+                                } else {
+                                    try {
+                                        val client = TuyaCloudApiClient()
+                                        var updated = 0
+                                        cloudProfiles.forEach { (deviceId, tuyaConfig, cloudId) ->
+                                            val fresh = client.getDeviceCredentials(cloudSettings, cloudId)
+                                            val saved = repository.getTuyaCredentialOverride(deviceId)
+                                            val currentKey = saved?.localKey ?: tuyaConfig.localKey
+                                            val currentUuid = saved?.uuid ?: tuyaConfig.uuid
+                                            if (fresh.localKey != currentKey ||
+                                                (fresh.uuid != null && fresh.uuid != currentUuid)) {
+                                                repository.saveTuyaCredentialOverride(
+                                                    deviceId,
+                                                    dev.eigger.hassble.config.TuyaCredentialOverride(
+                                                        localKey = fresh.localKey,
+                                                        uuid = fresh.uuid ?: currentUuid,
+                                                    ),
+                                                )
+                                                updated++
+                                            }
+                                        }
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.tuya_cloud_verified, cloudProfiles.size, updated),
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    } catch (e: Exception) {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(
+                                                R.string.tuya_cloud_saved_test_failed,
+                                                e.message ?: e::class.java.simpleName,
+                                            ),
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                                }
+                            }
+                        }
+                    },
                     onClearOAuth = {
                         scope.launch {
                             repository.clearHaRefreshToken()
@@ -1082,6 +1172,13 @@ private fun GatewayTabContent(
     onScanModeChange: (dev.eigger.hassble.config.BleScanModeOption) -> Unit,
     isBatteryIgnored: Boolean,
     onShowOnboarding: () -> Unit,
+    tuyaCloudBaseUrl: String,
+    tuyaCloudAccessId: String,
+    tuyaCloudAccessSecret: String,
+    onTuyaCloudBaseUrlChange: (String) -> Unit,
+    onTuyaCloudAccessIdChange: (String) -> Unit,
+    onTuyaCloudAccessSecretChange: (String) -> Unit,
+    onSaveTuyaCloudSettings: () -> Unit,
     onStartGateway: () -> Unit,
     onStopGateway: () -> Unit,
 ) {
@@ -1332,6 +1429,16 @@ private fun GatewayTabContent(
             }
         }
 
+        TuyaCloudSettingsSection(
+            baseUrl = tuyaCloudBaseUrl,
+            accessId = tuyaCloudAccessId,
+            accessSecret = tuyaCloudAccessSecret,
+            onBaseUrlChange = onTuyaCloudBaseUrlChange,
+            onAccessIdChange = onTuyaCloudAccessIdChange,
+            onAccessSecretChange = onTuyaCloudAccessSecretChange,
+            onSave = onSaveTuyaCloudSettings,
+        )
+
         val readiness = computeGatewayReadiness(
             urlInput = urlInput,
             tokenInput = tokenInput,
@@ -1480,6 +1587,75 @@ private fun GatewayTabContent(
         }
 
         Spacer(modifier = Modifier.height(8.dp))
+    }
+}
+
+
+@Composable
+private fun TuyaCloudSettingsSection(
+    baseUrl: String,
+    accessId: String,
+    accessSecret: String,
+    onBaseUrlChange: (String) -> Unit,
+    onAccessIdChange: (String) -> Unit,
+    onAccessSecretChange: (String) -> Unit,
+    onSave: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.tuya_cloud_settings_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = stringResource(R.string.tuya_cloud_settings_hint),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+            )
+            OutlinedTextField(
+                value = baseUrl,
+                onValueChange = onBaseUrlChange,
+                label = { Text(stringResource(R.string.tuya_cloud_api_endpoint)) },
+                placeholder = { Text("https://openapi.tuyaus.com") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            Text(
+                text = stringResource(R.string.tuya_cloud_endpoint_hint),
+                color = Color.Gray,
+                fontSize = 11.sp,
+            )
+            OutlinedTextField(
+                value = accessId,
+                onValueChange = onAccessIdChange,
+                label = { Text(stringResource(R.string.tuya_cloud_access_id)) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            OutlinedTextField(
+                value = accessSecret,
+                onValueChange = onAccessSecretChange,
+                label = { Text(stringResource(R.string.tuya_cloud_access_secret)) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            )
+            Button(
+                onClick = onSave,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.tuya_cloud_save))
+            }
+        }
     }
 }
 
@@ -2572,9 +2748,17 @@ private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onD
     val manager = remember { context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager }
     val adapter = remember { manager.adapter }
     val scanner = remember { adapter?.bluetoothLeScanner }
+    // API 26–30 has no BLUETOOTH_SCAN runtime permission: ACCESS_FINE_LOCATION is required.
+    // API 31+ requires both BLUETOOTH_SCAN and ACCESS_FINE_LOCATION (neverForLocation is not used).
+    val scanPermissionsMissing = ScanPermissions.missing(Build.VERSION.SDK_INT) { permission ->
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+    }
     val devicesList = remember { mutableStateListOf<ScannedDevice>() }
     var isScanning by remember { mutableStateOf(false) }
     var applyFilter by remember { mutableStateOf(true) }
+    // The ScanCallback is remembered, so read the latest switch value instead of capturing
+    // the initial value (otherwise turning the filter off keeps filtering with the old value).
+    val currentApplyFilter by rememberUpdatedState(applyFilter)
     val targetServiceUuid = if (deviceConfig.source == Source.gatt_notify) deviceConfig.gatt?.serviceUuid else if (deviceConfig.source == Source.obd) deviceConfig.obd?.serviceUuid else null
     val scanCallback = remember {
         object : ScanCallback() {
@@ -2586,28 +2770,58 @@ private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onD
                 val name = result.device.name ?: context.getString(R.string.unknown_device)
                 val address = result.device.address
                 val rssi = result.rssi
-                val uuids = result.scanRecord?.serviceUuids?.map { it.uuid.toString().uppercase() } ?: emptyList()
-                val matchesFilter = !applyFilter || BindScanFilter.matches(
-                    deviceConfig, address, name, uuids,
-                    manufacturerPayload = { id -> result.scanRecord?.getManufacturerSpecificData(id) },
+                val scanRecord = result.scanRecord
+                val advertisedServiceUuids = buildList {
+                    scanRecord?.serviceUuids?.forEach { add(it.uuid.toString().uppercase()) }
+                    // Tuya FD50 devices can put the UUID in Service Data without listing it
+                    // separately in the service-UUID AD structure. Include those UUID keys too.
+                    scanRecord?.serviceData?.keys?.forEach { add(it.uuid.toString().uppercase()) }
+                }
+                val matchesFilter = !currentApplyFilter || BindScanFilter.matches(
+                    deviceConfig, address, name, advertisedServiceUuids,
+                    manufacturerPayload = { id -> scanRecord?.getManufacturerSpecificData(id) },
                 )
                 if (matchesFilter) {
                     val existingIndex = devicesList.indexOfFirst { it.address == address }
                     if (existingIndex != -1) devicesList[existingIndex] = ScannedDevice(name, address, rssi) else devicesList.add(ScannedDevice(name, address, rssi))
                 }
             }
+
+            override fun onScanFailed(errorCode: Int) {
+                isScanning = false
+                Toast.makeText(context, "BLE scan failed (error $errorCode)", Toast.LENGTH_LONG).show()
+            }
         }
     }
     LaunchedEffect(applyFilter) {
-        if (scanner != null && ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED) {
+        if (scanner != null && scanPermissionsMissing.isEmpty()) {
             if (adapter.isEnabled) {
+                // Toggling the filter restarts this scan session with the same callback.
+                runCatching { scanner.stopScan(scanCallback) }
                 devicesList.clear()
                 isScanning = true
-                scanner.startScan(scanCallback)
+                runCatching { scanner.startScan(scanCallback) }
+                    .onFailure {
+                        isScanning = false
+                        Toast.makeText(context, "BLE scan failed: ${it.message}", Toast.LENGTH_LONG).show()
+                    }
             } else Toast.makeText(context, context.getString(R.string.enable_bluetooth_toast), Toast.LENGTH_SHORT).show()
+        } else {
+            isScanning = false
+            if (scanPermissionsMissing.isNotEmpty()) {
+                Toast.makeText(
+                    context,
+                    "BLE scan permission missing: " + scanPermissionsMissing.joinToString(),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
         }
     }
-    DisposableEffect(Unit) { onDispose { if (scanner != null && ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED) scanner.stopScan(scanCallback) } }
+    DisposableEffect(Unit) {
+        onDispose {
+            if (scanner != null && scanPermissionsMissing.isEmpty()) runCatching { scanner.stopScan(scanCallback) }
+        }
+    }
     val sortedDevices = remember(devicesList.toList()) {
         devicesList.sortedByDescending { it.rssi }
     }

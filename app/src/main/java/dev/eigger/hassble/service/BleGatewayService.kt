@@ -614,7 +614,8 @@ class BleGatewayService : Service() {
                     _deviceLinkStatuses.value = _deviceLinkStatuses.value
                         .filter { it.profileId != status.profileId } + status
                     updateWakeLock()
-                    LiveEventLogger.log(LogType.LINK, "device=${status.profileId}, state=${status.state}")
+                    val errorDetail = status.errorMessage?.takeIf { it.isNotBlank() }?.let { " error=$it" }.orEmpty()
+                    LiveEventLogger.log(LogType.LINK, "device=${status.profileId}, state=${status.state}$errorDetail")
                     ws?.let { client ->
                         if (client.connectionState.value == ConnectionState.Connected) {
                             val isConnected = status.state.isLinkUp()

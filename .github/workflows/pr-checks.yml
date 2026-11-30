@@ -75,5 +75,13 @@ jobs:
       - name: Grant Execute Permission for Gradlew
         run: chmod +x gradlew
 
-      - name: Assemble Debug APK
-        run: ./gradlew assembleDebug
+      - name: Assemble Debug and Release APKs
+        run: ./gradlew assembleDebug assembleRelease
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: HassBle-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7

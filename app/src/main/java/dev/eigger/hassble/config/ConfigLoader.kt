@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.net.URI
 
 /**
  * git / raw URL에서 설정을 가져와 파싱하고 preset을 펼친다.
@@ -27,7 +28,9 @@ class ConfigLoader(
             runCatching {
                 val cacheFile = cacheFileFor(normalizedUrl)
                 val req = Request.Builder().url(normalizedUrl).apply {
-                    if (token != null && isHttpsUrl(normalizedUrl)) header("Authorization", "Bearer $token")
+                    if (token != null && isTrustedGitHubRawUrl(normalizedUrl)) {
+                        header("Authorization", "Bearer $token")
+                    }
                 }.build()
                 http.newCall(req).execute().use { resp ->
                     check(resp.isSuccessful) { "HTTP ${resp.code}" }
@@ -80,7 +83,7 @@ class ConfigLoader(
         val trimmed = url.trim().removeSuffix("/")
         if (trimmed.isEmpty()) return trimmed
 
-        if (trimmed.contains("raw.githubusercontent.com", ignoreCase = true)) {
+        if (isTrustedGitHubRawUrl(trimmed)) {
             return trimmed
         }
 
@@ -120,6 +123,21 @@ class ConfigLoader(
         }
     }
 
+    private fun isTrustedGitHubRawUrl(url: String): Boolean {
+    return try {
+        val uri = URI(url)
+        uri.scheme.equals("https", ignoreCase = true) &&
+            uri.host.equals(
+                "raw.githubusercontent.com",
+                ignoreCase = true
+            ) &&
+            uri.userInfo == null &&
+            (uri.port == -1 || uri.port == 443)
+    } catch (e: Exception) {
+        false
+    }
+}
+    
     private fun isYamlFile(name: String) =
         name.endsWith(".yaml", ignoreCase = true) || name.endsWith(".yml", ignoreCase = true)
 

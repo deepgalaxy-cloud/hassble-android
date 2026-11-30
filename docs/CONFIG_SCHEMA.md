@@ -158,6 +158,51 @@ devices: [ ... ]                    # 아래 참조
       command: { on: "A10100", off: "A10000" }   # write_char로 전송할 hex (또는 action 필드 사용)
 ```
 
+
+### Tuya BLE 4.2 (FD50 / HC010-2)
+
+Perfiles Tuya BLE 4.2 que anuncian el servicio `FD50` y el fabricante `0x07D0`.
+La app conecta, negocia `DEVICE_INFO`, deriva la clave de sesión, envía `PAIR`
+(para un dispositivo ya enlazado el firmware responde `2 = already bound`),
+consulta los DP con `STATE_QUERY` y procesa los reportes cifrados `0x8006/0x8007`.
+
+**No configures también `encryption` ni `poll`**: el protocolo Tuya gestiona sus propias
+claves, IV, CRC, fragmentación y comandos. Los UUID del servicio/características deben
+coincidir con los siguientes:
+
+```yaml
+- id: tuya_soil
+  name: "Tuya HC010-2"
+  source: gatt_notify
+  gatt:
+    mac: "AA:BB:CC:DD:EE:FF"  # opcional: se puede enlazar desde el escáner de la app
+    service_uuid: "fd50"
+    notify_char_uuid: "00000002-0000-1001-8001-00805f9b07d0"
+    write_char_uuid: "00000001-0000-1001-8001-00805f9b07d0"
+    tuya_ble_v4:
+      local_key: "REEMPLAZAR_CON_LOCAL_KEY_DE_16_CARACTERES"
+      uuid: "REEMPLAZAR_CON_UUID_DE_16_CARACTERES"
+      cloud_device_id: "ID_DEL_DISPOSITIVO_EN_TUYA_CLOUD"
+      # device_id: "ID_VIRTUAL_DE_HASTA_22_CARACTERES"  # solo si el firmware lo necesita para PAIR
+      pair: true
+      interval: 300s
+      response_timeout: 20s
+      report_timeout: 20s
+  sensors:
+    - { key: soil_moisture, dp_id: 3, unit: "%", state_class: measurement, accuracy_decimals: 0 }
+    - { key: temperature, dp_id: 5, dp_scale: 0.1, device_class: temperature, unit: "°C", state_class: measurement, accuracy_decimals: 1 }
+    - { key: illuminance, dp_id: 6, device_class: illuminance, unit: "lx", state_class: measurement, accuracy_decimals: 0 }
+    - { key: battery, dp_id: 15, device_class: battery, unit: "%", state_class: measurement, accuracy_decimals: 0 }
+```
+
+- `local_key`: 16 caracteres ASCII, obtenido de Tuya Cloud. La app deriva la clave de login y la clave de sesión; no pongas esta clave en un repositorio público.
+- `uuid`: el UUID Tuya de 16 caracteres que el firmware contrasta con el identificador interno del dispositivo en `PAIR`. No es la MAC BLE.
+- `cloud_device_id`: ID del dispositivo en Tuya Cloud (el campo `id` de Get Device Details). Si se configura junto con las credenciales Cloud en Gateway, permite recuperar automáticamente el local key y UUID si Tuya los rota.
+- `device_id`: campo virtual opcional de hasta 22 caracteres para el mensaje `PAIR`. En equipos ya vinculados puede omitirse: el firmware devuelve `2 = already bound` al reconocer el UUID; no vuelve a vincular ni restablece el equipo.
+- `interval`: tiempo entre lecturas (predeterminado: 5 minutos para reducir el consumo del sensor); `response_timeout`: máximo de espera de respuestas de protocolo; `report_timeout`: máximo de espera de reportes DP tras consultar el estado (20 s por defecto para sensores que responden lentamente).
+- `dp_id`: número del DP que alimenta ese sensor (0–255). `dp_scale` y `dp_offset` permiten convertir valores numéricos: por ejemplo, temperatura 279 → 27.9 °C usando `dp_scale: 0.1`. Los valores booleanos y de texto se publican sin escala.
+- Para HC010-2, el perfil inicial usa DP3 humedad del suelo, DP5 temperatura, DP6 iluminación y DP15 batería. Otros DP (por ejemplo EC/PAR) pueden añadirse con sus propios `dp_id` una vez confirmados en el reporte BLE recibido.
+
 ### 암호화 / 폴링 GATT (선택)
 
 데이터가 광고에 없고, 연결 후 명령을 써야 응답(notify)이 오며, 페이로드가 AES로 암호화된 기기용

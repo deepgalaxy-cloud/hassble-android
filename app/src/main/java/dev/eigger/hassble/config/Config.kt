@@ -68,6 +68,27 @@ data class GattConfig(
     val poll: GattPoll? = null,
     // (복호화된) notify hex가 이 접두사(대소문자 무시)로 시작하지 않으면 버린다. 예: ack 응답 제외.
     @SerialName("response_prefix") val responsePrefix: String? = null,
+    /** Tuya BLE v4.2 (FD50) session/polling protocol. */
+    @SerialName("tuya_ble_v4") val tuyaBleV4: TuyaBleV4Config? = null,
+)
+
+/** Tuya BLE v4.2 credentials and polling options. Never put these credentials in a public repository. */
+@Serializable
+data class TuyaBleV4Config(
+    @SerialName("local_key") val localKey: String,
+    /** 16-character Tuya device UUID used in PAIR. Required when pair=true. */
+    val uuid: String? = null,
+    /** Optional Tuya virtual device ID (up to 22 ASCII bytes); not needed for an already-bound device. */
+    @SerialName("device_id") val deviceId: String? = null,
+    /** Tuya Cloud device ID used only to retrieve rotated credentials after a BLE auth failure. */
+    @SerialName("cloud_device_id") val cloudDeviceId: String? = null,
+    /** Send PAIR so an already-bound device can acknowledge the existing bond (result 2). */
+    val pair: Boolean = true,
+    /** Preferred ATT payload length negotiated in DEVICE_INFO. Tuya SDK defaults to 20. */
+    @SerialName("app_data_length") val appDataLength: Int = 20,
+    val interval: String = "300s",
+    @SerialName("response_timeout") val responseTimeout: String = "20s",
+    @SerialName("report_timeout") val reportTimeout: String = "20s",
 )
 
 /** 지원 type: aes128_cbc (패딩 없음, 16바이트 블록 1개 단위). iv_hex 생략 시 0x00 * 16. */
@@ -118,6 +139,11 @@ data class SensorConfig(
     val length: Int? = null,
     @SerialName("min_length") val minLength: Int? = null,
     val decode: DecodeConfig? = null,
+    /** Tuya BLE DP identifier (0..255). Used with gatt.tuya_ble_v4. */
+    @SerialName("dp_id") val dpId: Int? = null,
+    /** Numeric Tuya DP multiplier and additive offset, applied before publishing. */
+    @SerialName("dp_scale") val dpScale: Double = 1.0,
+    @SerialName("dp_offset") val dpOffset: Double = 0.0,
     // obd
     val preset: String? = null,
     val mode: String = "01",

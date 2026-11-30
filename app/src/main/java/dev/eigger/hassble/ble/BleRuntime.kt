@@ -808,7 +808,8 @@ class BleRuntime(
                     r.serviceDataHex?.let { append(", svc=$it") }
                     r.isConnectable?.let { append(", connectable=$it") }
                 } else {
-                    append(", raw=${r.rawHex}")
+                    if (r.tuyaDataPoints != null) append(", tuya_dp=${r.tuyaDataPoints.keys.sorted()}")
+                    else append(", raw=${r.rawHex}")
                 }
             }
             LiveEventLogger.log(logType, info)
@@ -865,24 +866,44 @@ class BleRuntime(
                 }
             }
             Source.gatt_notify -> {
-                val bytes = Decoder.hexToBytes(r.rawHex) ?: return
-                onLinkDataReceived(d.id, System.currentTimeMillis())
-                for (s in d.sensors) {
-                    if (!isEnabled(d.id, s.key) || (s.decode == null && s.formula == null)) continue
-                    if (s.length != null) {
-                        if (bytes.size != s.length) continue
-                    } else {
-                        val minLen = s.minLength ?: (s.decode?.let { it.offset + it.length } ?: 0)
-                        if (bytes.size < minLen) continue
+                val tuyaPoints = r.tuyaDataPoints
+                if (tuyaPoints != null) {
+                    var matched = false
+                    for (s in d.sensors) {
+                        val dpId = s.dpId ?: continue
+                        if (!isEnabled(d.id, s.key)) continue
+                        val rawValue = tuyaPoints[dpId] ?: continue
+                        if (!matched) {
+                            onLinkDataReceived(d.id, System.currentTimeMillis())
+                            matched = true
+                        }
+                        val value: Any = when (rawValue) {
+                            is Number -> rawValue.toDouble() * s.dpScale + s.dpOffset
+                            is Boolean -> rawValue
+                            else -> rawValue.toString()
+                        }
+                        emit(d, d.id, s, value, out)
                     }
-                    // decode가 있으면 우선한다. formula는 OBD와 같은 변수(a=0번째 … t=19번째 바이트).
-                    // 예: 부호 바이트(d)+크기 바이트(e) → "(1-2*d)*e"
-                    val value = if (s.decode != null) {
-                        Decoder.decodeStructured(bytes, s.decode)
-                    } else {
-                        runCatching { Decoder.evalFormula(s.formula!!, bytes) }.getOrNull()
+                } else {
+                    val bytes = Decoder.hexToBytes(r.rawHex) ?: return
+                    onLinkDataReceived(d.id, System.currentTimeMillis())
+                    for (s in d.sensors) {
+                        if (!isEnabled(d.id, s.key) || (s.decode == null && s.formula == null)) continue
+                        if (s.length != null) {
+                            if (bytes.size != s.length) continue
+                        } else {
+                            val minLen = s.minLength ?: (s.decode?.let { it.offset + it.length } ?: 0)
+                            if (bytes.size < minLen) continue
+                        }
+                        // decode가 있으면 우선한다. formula는 OBD와 같은 변수(a=0번째 … t=19번째 바이트).
+                        // 예: 부호 바이트(d)+크기 바이트(e) → "(1-2*d)*e"
+                        val value = if (s.decode != null) {
+                            Decoder.decodeStructured(bytes, s.decode)
+                        } else {
+                            runCatching { Decoder.evalFormula(s.formula!!, bytes) }.getOrNull()
+                        }
+                        emit(d, d.id, s, value, out)
                     }
-                    emit(d, d.id, s, value, out)
                 }
             }
         }
