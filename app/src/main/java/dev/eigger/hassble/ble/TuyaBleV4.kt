@@ -2,6 +2,7 @@ package dev.eigger.hassble.ble
 
 import dev.eigger.hassble.config.TuyaBleV4Config
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collect
@@ -601,19 +602,30 @@ class TuyaBleV4Client(
         }
 
         suspend fun awaitResponse(command: Int, requestSequence: Long): TuyaBleFrame =
-            withTimeout(responseTimeoutMs) {
-                while (true) {
-                    val frame = nextFrame()
-                    if (frame.command == command && frame.ackSequence == requestSequence) {
-                        log("Tuya RX matched command=0x" + command.toString(16).padStart(4, '0') +
-                            " ack=" + frame.ackSequence + " data=" + frame.data.size + " bytes")
-                        return@withTimeout frame
+            try {
+                withTimeout(responseTimeoutMs) {
+                    while (true) {
+                        val frame = nextFrame()
+                        if (frame.command == command && frame.ackSequence == requestSequence) {
+                            log("Tuya RX matched command=0x" + command.toString(16).padStart(4, '0') +
+                                " ack=" + frame.ackSequence + " data=" + frame.data.size + " bytes")
+                            return@withTimeout frame
+                        }
+                        handleUnsolicitedFrame(frame)
+                        log("Tuya RX unrelated command=0x" + frame.command.toString(16) +
+                            " ack=" + frame.ackSequence + " while waiting for " + requestSequence)
                     }
-                    handleUnsolicitedFrame(frame)
-                    log("Tuya RX unrelated command=0x" + frame.command.toString(16) +
-                        " ack=" + frame.ackSequence + " while waiting for " + requestSequence)
+                    error("unreachable")
                 }
-                error("unreachable")
+            } catch (e: TimeoutCancellationException) {
+                // withTimeout uses CancellationException for its own deadline. Convert this
+                // protocol timeout into an ordinary poll failure so the BLE loop can mark the
+                // link disconnected, close the GATT session, and retry on the next poll.
+                throw IllegalStateException(
+                    "Timed out waiting for Tuya response command=0x" + command.toString(16).padStart(4, '0') +
+                        " ack=" + requestSequence + " after " + responseTimeoutMs + "ms",
+                    e,
+                )
             }
 
         try {
