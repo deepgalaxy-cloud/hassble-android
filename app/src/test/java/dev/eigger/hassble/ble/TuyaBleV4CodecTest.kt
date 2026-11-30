@@ -125,6 +125,7 @@ class TuyaBleV4CodecTest {
     @Test
     fun `Tuya BLE polling defaults allow twenty seconds for responses and reports`() {
         val config = TuyaBleV4Config(localKey = "1234567890123456")
+        assertEquals("300s", config.interval)
         assertEquals("20s", config.responseTimeout)
         assertEquals("20s", config.reportTimeout)
     }
