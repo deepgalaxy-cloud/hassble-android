@@ -597,10 +597,6 @@ class NordicGattNotifySource(
 ) : GattNotifySource {
     private val activeConnections = ConcurrentHashMap<String, ClientBleGatt>()
     private val lastTuyaCredentialRefreshAttemptMs = ConcurrentHashMap<String, Long>()
-    private companion object {
-        const val TUYA_CREDENTIAL_REFRESH_COOLDOWN_MS = 15 * 60_000L
-    }
-
     // BLUETOOTH_CONNECT is required for ClientBleGatt.connect() on API 31+. The app requests it
     // as part of its startup permission flow before the gateway service is allowed to run, and
     // any runtime revocation surfaces as a SecurityException already caught by the retry loop
@@ -1302,6 +1298,7 @@ class NordicElm327Source(
 
     companion object {
 
+        private const val TUYA_CREDENTIAL_REFRESH_COOLDOWN_MS = 15 * 60_000L
         private const val POLL_LOOP_MS = 10L
         // 유휴 대기의 상한. nextPollAtMs가 이 루프 밖에서 바뀌지 않으므로 정확히 그때까지
         // 자도 되지만, 혹시 모를 지연을 대비해 5초를 넘기지는 않는다.
