@@ -72,6 +72,8 @@ private const val PREREQ_POLL_MS = 2_000L
 private const val OBD_IDLE_MIN_QUIET_MS = 3 * 60_000L
 private const val OBD_IDLE_BACKOFF_MS = 5 * 60_000L
 private const val OBD_IDLE_BACKOFF_MAX_MS = 30 * 60_000L
+/** Avoid repeated Tuya Cloud API requests while a device has stale BLE credentials. */
+private const val TUYA_CREDENTIAL_REFRESH_COOLDOWN_MS = 15 * 60_000L
 
 /**
  * 경로 A: 광고 passive scan.
@@ -627,7 +629,7 @@ class NordicGattNotifySource(
                 LiveEventLogger.log(LogType.LINK, "device=${device.id}: Tuya BLE $message")
             }
 
-            suspend fun readOnce(config: dev.eigger.hassble.config.TuyaBleV4Config): Map<Int, TuyaBleDataPoint> {
+            suspend fun readOnce(config: dev.eigger.hassble.config.TuyaBleV4Config): Map<Int, Any> {
                 val session = NordicPollLink(device, mac).open()
                 try {
                     onLinkStatus(DeviceLinkStatus(device.id, DeviceLinkState.Connected, mac))
@@ -1298,7 +1300,6 @@ class NordicElm327Source(
 
     companion object {
 
-        private const val TUYA_CREDENTIAL_REFRESH_COOLDOWN_MS = 15 * 60_000L
         private const val POLL_LOOP_MS = 10L
         // 유휴 대기의 상한. nextPollAtMs가 이 루프 밖에서 바뀌지 않으므로 정확히 그때까지
         // 자도 되지만, 혹시 모를 지연을 대비해 5초를 넘기지는 않는다.
