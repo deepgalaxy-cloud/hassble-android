@@ -110,6 +110,11 @@ object ConfigValidator {
                 err("write_char_uuid", "Tuya BLE v4 requires write characteristic 00000001-0000-1001-8001-00805F9B07D0")
             if (tuya.localKey.length != 16 || !tuya.localKey.all { it.code in 0x20..0x7E })
                 err("tuya_ble_v4.local_key", "local_key must be 16 printable ASCII characters")
+            val cloudDeviceId = tuya.cloudDeviceId
+            if (cloudDeviceId != null &&
+                (cloudDeviceId.isBlank() || cloudDeviceId.length > 128 || cloudDeviceId.any { it.code !in 0x21..0x7E })) {
+                err("tuya_ble_v4.cloud_device_id", "cloud_device_id must be 1–128 printable non-space ASCII characters")
+            }
             if (tuya.pair) {
                 val uuid = tuya.uuid
                 if (uuid == null || uuid.length != 16 || uuid.any { it.code !in 0x20..0x7E })
