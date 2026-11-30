@@ -182,9 +182,10 @@ coincidir con los siguientes:
     tuya_ble_v4:
       local_key: "REEMPLAZAR_CON_LOCAL_KEY_DE_16_CARACTERES"
       uuid: "REEMPLAZAR_CON_UUID_DE_16_CARACTERES"
-      device_id: "REEMPLAZAR_CON_DEVICE_ID_DE_16_CARACTERES"
+      cloud_device_id: "ID_DEL_DISPOSITIVO_EN_TUYA_CLOUD"
+      # device_id: "ID_VIRTUAL_DE_HASTA_22_CARACTERES"  # solo si el firmware lo necesita para PAIR
       pair: true
-      interval: 60s
+      interval: 300s
       response_timeout: 20s
       report_timeout: 20s
   sensors:
@@ -196,8 +197,9 @@ coincidir con los siguientes:
 
 - `local_key`: 16 caracteres ASCII, obtenido de Tuya Cloud. La app deriva la clave de login y la clave de sesión; no pongas esta clave en un repositorio público.
 - `uuid`: el UUID Tuya de 16 caracteres que el firmware contrasta con el identificador interno del dispositivo en `PAIR`. No es la MAC BLE.
+- `cloud_device_id`: ID del dispositivo en Tuya Cloud (el campo `id` de Get Device Details). Si se configura junto con las credenciales Cloud en Gateway, permite recuperar automáticamente el local key y UUID si Tuya los rota.
 - `device_id`: campo virtual opcional de hasta 22 caracteres para el mensaje `PAIR`. En equipos ya vinculados puede omitirse: el firmware devuelve `2 = already bound` al reconocer el UUID; no vuelve a vincular ni restablece el equipo.
-- `interval`: tiempo entre lecturas; `response_timeout`: máximo de espera de respuestas de protocolo; `report_timeout`: máximo de espera de reportes DP tras consultar el estado (20 s por defecto para sensores que responden lentamente).
+- `interval`: tiempo entre lecturas (predeterminado: 5 minutos para reducir el consumo del sensor); `response_timeout`: máximo de espera de respuestas de protocolo; `report_timeout`: máximo de espera de reportes DP tras consultar el estado (20 s por defecto para sensores que responden lentamente).
 - `dp_id`: número del DP que alimenta ese sensor (0–255). `dp_scale` y `dp_offset` permiten convertir valores numéricos: por ejemplo, temperatura 279 → 27.9 °C usando `dp_scale: 0.1`. Los valores booleanos y de texto se publican sin escala.
 - Para HC010-2, el perfil inicial usa DP3 humedad del suelo, DP5 temperatura, DP6 iluminación y DP15 batería. Otros DP (por ejemplo EC/PAR) pueden añadirse con sus propios `dp_id` una vez confirmados en el reporte BLE recibido.
 
