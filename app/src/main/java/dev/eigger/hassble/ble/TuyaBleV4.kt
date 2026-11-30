@@ -115,7 +115,9 @@ object TuyaBleV4Codec {
         sendSequence: Long,
         ackSequence: Long = 0,
         attPayload: Int = DEFAULT_ATT_PAYLOAD,
+        frameSequence: Int = 0,
     ): List<ByteArray> {
+        require(frameSequence in 0..0x0F)
         require(command in 0..0xFFFF)
         require(data.size <= 0xFFFF)
         require(key.size == AES_BLOCK)
@@ -140,7 +142,7 @@ object TuyaBleV4Codec {
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
         val envelope = byteArrayOf(securityFlag.toByte()) + iv + cipher.doFinal(padded)
 
-        return fragment(envelope, attPayload, sendSequence.toInt() and 0x0F)
+        return fragment(envelope, attPayload, frameSequence)
     }
 
     fun decryptEnvelope(
@@ -441,6 +443,10 @@ object TuyaBleV4Codec {
 class TuyaBleV4Client(
     private val log: (String) -> Unit = {},
 ) {
+    // Tuya's firmware has a separate 4-bit transport-frame counter. It starts at
+    // zero and advances once per complete Tuya frame, independently of send_sn.
+    private var nextFrameSequence = 0
+
     suspend fun read(
         session: GattPollSession,
         config: TuyaBleV4Config,
@@ -472,6 +478,8 @@ class TuyaBleV4Client(
             ackSequence: Long = 0L,
         ): Long {
             val sequence = nextSequence++
+            val frameSequence = nextFrameSequence
+            nextFrameSequence = (nextFrameSequence + 1) and 0x0F
             val packets = TuyaBleV4Codec.buildCommandPackets(
                 command = command,
                 data = data,
@@ -479,10 +487,11 @@ class TuyaBleV4Client(
                 securityFlag = securityFlag,
                 sendSequence = sequence,
                 ackSequence = ackSequence,
+                frameSequence = frameSequence,
             )
             packets.forEach { session.write(it, withResponse = false) }
             log("Tuya TX command=0x" + command.toString(16).padStart(4, '0') + " seq=" + sequence +
-                " fragments=" + packets.size)
+                " frame_seq=" + frameSequence + " fragments=" + packets.size)
             return sequence
         }
 
