@@ -644,6 +644,17 @@ class NordicGattNotifySource(
                 }
             }
 
+            val sessionTimeoutMs = TuyaRecoveryPolicy.sessionTimeoutMs(responseTimeoutMs, reportTimeoutMs)
+
+            suspend fun readWithTimeout(config: dev.eigger.hassble.config.TuyaBleV4Config): Map<Int, Any> {
+                val values = withTimeoutOrNull(sessionTimeoutMs) {
+                    lock.withLock { readOnce(config) }
+                }
+                return values ?: throw IllegalStateException(
+                    "Tuya BLE GATT session exceeded ${sessionTimeoutMs}ms; forcing connection teardown",
+                )
+            }
+
             // Keep the initial advertisement wait, but once this Tuya device has completed
             // one successful session, reconnect directly by its known MAC. Some battery Tuya
             // sensors advertise intermittently after a disconnect; requiring a fresh advertisement
@@ -674,7 +685,7 @@ class NordicGattNotifySource(
                         }
 
                         val values = try {
-                            lock.withLock { readOnce(activeConfig) }
+                            readWithTimeout(activeConfig)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -731,7 +742,7 @@ class NordicGattNotifySource(
                                 LogType.LINK,
                                 "device=${device.id}: refreshed Tuya BLE credentials stored encrypted on this phone; retrying with a new GATT session",
                             )
-                            lock.withLock { readOnce(updatedConfig) }
+                            readWithTimeout(updatedConfig)
                         }
 
                         emitDownstream(
@@ -749,10 +760,14 @@ class NordicGattNotifySource(
                     } catch (e: DownstreamException) {
                         throw e.cause
                     } catch (e: Exception) {
+                        // A failure during connect/discovery/notification setup may leave a
+                        // partially opened Android GATT client in activeConnections. Clear it
+                        // before the next retry rather than waiting for a manual disconnect.
+                        disconnect(device.id)
                         Log.w(TAG, "Tuya BLE session failed for ${device.id}: ${e.message}", e)
                         LiveEventLogger.log(
                             LogType.LINK,
-                            "device=${device.id}: Tuya BLE session failed: ${e.message ?: e::class.java.simpleName}",
+                            "device=${device.id}: Tuya BLE session failed: ${e.message ?: e::class.java.simpleName}; GATT cleared before retry",
                         )
                         onLinkStatus(DeviceLinkStatus(device.id, DeviceLinkState.Disconnected, mac, errorMessage = e.message))
                     }
