@@ -211,6 +211,8 @@ class BleRuntime(
     private fun startTuyaRecoveryWatchdog(d: DeviceConfig) {
         val tuya = d.gatt?.tuyaBleV4 ?: return
         if (d.source != Source.gatt_notify || d.id in autoConnectDisabledIds) return
+        val invalidKeys = ConfigValidator.errorKeys(validationIssues, d.id)
+        if (d.sensors.none { isEnabled(d.id, it.key) && it.key !in invalidKeys }) return
 
         tuyaRecoveryJobs.remove(d.id)?.cancel()
         val intervalMs = parseDurationMs(tuya.interval, 300_000L).coerceAtLeast(GattPoller.MIN_DELAY_MS)
