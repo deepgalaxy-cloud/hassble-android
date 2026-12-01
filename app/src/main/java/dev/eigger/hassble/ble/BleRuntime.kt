@@ -83,6 +83,10 @@ class BleRuntime(
     // 마지막 launchScan()이 상시 스캔에서 뺀 프로필. 권한이 중간에 바뀌어도 상시 스캔과 요청 스캔이 겹치지 않게 이 집합으로만 판정한다.
     @Volatile private var requestOnlyIds: Set<String> = emptySet()
     private val deviceConnectionJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
+    // Per-device timestamps let a Tuya watchdog detect a stalled sensor even when
+    // the gateway heartbeat and BLE scan are still healthy.
+    private val lastTuyaReadingMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val tuyaRecoveryJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
 
     private lateinit var config: GatewayConfig
     private lateinit var enabled: Set<String>                 // "deviceId/sensorKey"
@@ -185,7 +189,11 @@ class BleRuntime(
 
     private fun safeOnReading(r: RawReading) {
         readingCount.incrementAndGet()
-        lastReadingMs = System.currentTimeMillis()
+        val receivedAtMs = System.currentTimeMillis()
+        lastReadingMs = receivedAtMs
+        if (!r.tuyaDataPoints.isNullOrEmpty()) {
+            lastTuyaReadingMs[r.deviceId] = receivedAtMs
+        }
         try {
             onReading(r)
         } catch (e: CancellationException) {
@@ -193,6 +201,47 @@ class BleRuntime(
         } catch (e: Exception) {
             pipelineErrors.record("reading handling (device=${r.deviceId}, source=${r.source})", e)
         }
+    }
+
+    /**
+     * Tuya BLE sessions can leave the Android GATT job alive while no complete DP
+     * snapshots reach HassBle. After three missed poll intervals, force the exact
+     * cancel/disconnect/direct-connect path exposed by the manual Connection switch.
+     */
+    private fun startTuyaRecoveryWatchdog(d: DeviceConfig) {
+        val tuya = d.gatt?.tuyaBleV4 ?: return
+        if (d.source != Source.gatt_notify || d.id in autoConnectDisabledIds) return
+
+        tuyaRecoveryJobs.remove(d.id)?.cancel()
+        val intervalMs = parseDurationMs(tuya.interval, 300_000L).coerceAtLeast(GattPoller.MIN_DELAY_MS)
+        val staleTimeoutMs = TuyaRecoveryPolicy.staleTimeoutMs(intervalMs)
+        lastTuyaReadingMs[d.id] = System.currentTimeMillis()
+
+        val job = scope.launch {
+            while (isActive && !stopped && d.id !in autoConnectDisabledIds) {
+                delay(TuyaRecoveryPolicy.CHECK_INTERVAL_MS)
+                val lastReadingMs = lastTuyaReadingMs[d.id] ?: break
+                val nowMs = System.currentTimeMillis()
+                if (!TuyaRecoveryPolicy.isStale(lastReadingMs, nowMs, staleTimeoutMs)) continue
+
+                val staleAgeSeconds = (nowMs - lastReadingMs) / 1_000L
+                LiveEventLogger.log(
+                    LogType.LINK,
+                    "device=${d.id}: Tuya recovery watchdog — no DP report for ${staleAgeSeconds}s " +
+                        "(threshold=${staleTimeoutMs / 1_000L}s); forcing a fresh direct GATT connection",
+                )
+                // Prevent repeated triggers while connectDevice() replaces this watchdog.
+                lastTuyaReadingMs[d.id] = nowMs
+                if (!connectDevice(d.id)) {
+                    LiveEventLogger.log(
+                        LogType.LINK,
+                        "device=${d.id}: Tuya recovery watchdog could not start a forced reconnect",
+                    )
+                }
+                break
+            }
+        }
+        tuyaRecoveryJobs[d.id] = job
     }
 
     /** heartbeat 로그용 한 줄 요약. */
@@ -484,6 +533,8 @@ class BleRuntime(
     }
 
     private fun stopDevice(deviceId: String) {
+        tuyaRecoveryJobs.remove(deviceId)?.cancel()
+        lastTuyaReadingMs.remove(deviceId)
         deviceConnectionJobs[deviceId]?.cancel()
         deviceConnectionJobs.remove(deviceId)
         advertiser?.stop(deviceId, AdvertiseStopReason.Shutdown)
@@ -611,6 +662,7 @@ class BleRuntime(
         watchCollector(job, "device=${resolved.id} connection", relaunchOnNormalEnd = false) {
             if (deviceConnectionJobs[resolved.id] === job && devices[d.id] != null) startDevice(d)
         }
+        startTuyaRecoveryWatchdog(d)
     }
 
     private fun startSources() {
@@ -1044,6 +1096,8 @@ class BleRuntime(
 
     /** 게이트웨이 실행 중 특정 기기를 수동으로 연결 해제. */
     fun disconnectDevice(deviceId: String) {
+        tuyaRecoveryJobs.remove(deviceId)?.cancel()
+        lastTuyaReadingMs.remove(deviceId)
         deviceConnectionJobs[deviceId]?.cancel()
         deviceConnectionJobs.remove(deviceId)
         gatt.disconnect(deviceId)
@@ -1153,6 +1207,9 @@ class BleRuntime(
         advertisementPresence.clear()
         deviceConnectionJobs.values.forEach { it.cancel() }
         deviceConnectionJobs.clear()
+        tuyaRecoveryJobs.values.forEach { it.cancel() }
+        tuyaRecoveryJobs.clear()
+        lastTuyaReadingMs.clear()
 
         if (::config.isInitialized) {
             for (d in config.devices) {
