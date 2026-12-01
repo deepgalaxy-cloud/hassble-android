@@ -662,6 +662,27 @@ class TuyaBleV4Client(
             sessionKey = TuyaBleV4Codec.deriveSessionKey(config.localKey, deviceRandom)
             log("Tuya DEVICE_INFO ok: protocol=" + protocolVersion + " bound=" + boundFlag)
 
+            // Tuya BLE 4.x DEVICE_INFO includes version triplets for the BLE module
+            // and (when present) the external MCU. Keep this diagnostic read-only:
+            // no additional BLE commands or changes to the pairing/session flow.
+            if (info.data.size >= 83) {
+                fun versionAt(offset: Int): String =
+                    (0..2).joinToString(".") { index ->
+                        (info.data[offset + index].toInt() and 0xFF).toString()
+                    }
+                log(
+                    "Tuya DEVICE_INFO versions: BLE firmware=" + versionAt(46) +
+                        ", BLE hardware=" + versionAt(49) +
+                        ", external MCU firmware=" + versionAt(77) +
+                        ", external MCU hardware=" + versionAt(80),
+                )
+            } else {
+                log(
+                    "Tuya DEVICE_INFO version fields unavailable: payload=" + info.data.size +
+                        " bytes (requires at least 83)",
+                )
+            }
+
             if (config.pair) {
                 val pairPayload = TuyaBleV4Codec.buildPairPayload(config)
                 val pairSequence = send(
