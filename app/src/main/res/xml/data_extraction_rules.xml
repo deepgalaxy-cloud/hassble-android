@@ -3,6 +3,10 @@
 
     <cloud-backup>
         <exclude domain="file" path="datastore/"/>
+        <exclude domain="file" path="config/"/>
+        <exclude domain="file" path="config_cache/"/>
+        <exclude domain="file" path="config/"/>
+        <exclude domain="file" path="config_cache/"/>
     </cloud-backup>
 
     <device-transfer>

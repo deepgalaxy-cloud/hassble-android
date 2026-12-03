@@ -35,7 +35,7 @@ class ConfigLoader(
                 http.newCall(req).execute().use { resp ->
                     check(resp.isSuccessful) { "HTTP ${resp.code}" }
                     val text = resp.body!!.string()
-                    val config = parse(text)
+                    val config = parseYaml(text)
                     writeCache(cacheFile, text)
                     config
                 }
@@ -46,7 +46,7 @@ class ConfigLoader(
 
     fun loadCache(url: String): GatewayConfig? {
         val cacheFile = cacheFileFor(normalizeUrl(url))
-        return cacheFile.takeIf { it.exists() }?.let { parse(it.readText()) }
+        return cacheFile.takeIf { it.exists() }?.let { parseYaml(it.readText()) }
     }
 
     fun cacheSavedAt(url: String): Long? {
@@ -62,8 +62,20 @@ class ConfigLoader(
     private fun cacheMetaFile(cacheFile: File): File =
         File(cacheFile.parent, "${cacheFile.name}.meta")
 
-    private fun parse(text: String): GatewayConfig =
-        presets.expand(Yaml.default.decodeFromString(GatewayConfig.serializer(), text))
+    fun parseYaml(text: String): GatewayConfig {
+        require(text.isNotBlank()) { "Configuration YAML is empty" }
+        return presets.expand(Yaml.default.decodeFromString(GatewayConfig.serializer(), text))
+    }
+
+    /** Remove downloaded plaintext config cache after switching to encrypted local mode. */
+    fun clearCache() {
+        val leftovers = cacheDir.listFiles().orEmpty().filter { file ->
+            !file.delete() && file.exists()
+        }
+        check(leftovers.isEmpty()) {
+            "Could not remove plaintext configuration cache: ${leftovers.joinToString { it.name }}"
+        }
+    }
 
     internal fun cacheFileFor(normalizedUrl: String): File {
         val hash = normalizedUrl.hashCode().toUInt().toString(16)

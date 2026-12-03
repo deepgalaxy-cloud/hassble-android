@@ -30,6 +30,7 @@ import dev.eigger.hassble.ble.SensorLastValue
 import dev.eigger.hassble.config.ConfigLoader
 import dev.eigger.hassble.config.ConfigMerger
 import dev.eigger.hassble.config.ConfigValidator
+import dev.eigger.hassble.config.EncryptedLocalConfigStore
 import dev.eigger.hassble.config.GatewayConfig
 import dev.eigger.hassble.config.HassSettingsRepository
 import dev.eigger.hassble.config.ObdPresetStore
@@ -535,28 +536,43 @@ class BleGatewayService : Service() {
                 assets.open("obd_presets.yaml").bufferedReader().readText(),
             )
             val loader = ConfigLoader(File(filesDir, "config_cache"), presets)
-            val cachedConfig = runCatching { loader.loadCache(currentGitUrl) }.getOrNull()
-            val fetch = loader.load(currentGitUrl, currentGitToken)
             val repository = HassSettingsRepository(applicationContext)
+            val useLocalConfig = repository.localConfigEnabled.first()
+            val localStore = EncryptedLocalConfigStore(File(filesDir, "config/local_config.enc"))
+            val cachedConfig = if (useLocalConfig) {
+                null
+            } else {
+                runCatching { loader.loadCache(currentGitUrl) }.getOrNull()
+            }
+            // Local mode never contacts GitHub and never silently falls back to a remote cache.
+            // A missing or damaged local file is reported instead of using stale remote content.
+            val fetch = if (useLocalConfig) {
+                runCatching {
+                    val yaml = localStore.readText()
+                        ?: error("No local config.yaml has been imported")
+                    loader.parseYaml(yaml)
+                }
+            } else {
+                loader.load(currentGitUrl, currentGitToken)
+            }
             val draftDevices = repository.loadDraftDevices()
             val baseConfig = if (fetch.isSuccess) {
                 fetch.getOrNull()
             } else {
-                _usingCachedConfig.value = true
+                if (!useLocalConfig) _usingCachedConfig.value = true
                 cachedConfig
             }
-            // remote config를 신뢰할 수 있을 때(fetch 성공)만 excluded 목록을 정리한다.
-            // 네트워크 실패로 baseConfig가 캐시/null이면 prune을 건너뛰어 삭제 기록 손실을 막는다.
+            // Only a successfully parsed configuration source may prune exclusion history.
             if (fetch.isSuccess && baseConfig != null) {
-                val remoteIds = baseConfig.devices.map { it.id }.toSet()
-                repository.pruneExcludedDeviceIds(remoteIds)
+                val sourceIds = baseConfig.devices.map { it.id }.toSet()
+                repository.pruneExcludedDeviceIds(sourceIds)
             }
             val excludedIds = repository.excludedDevices.first()
             val config = when {
                 baseConfig != null && draftDevices.isNotEmpty() ->
                     ConfigMerger.merge(baseConfig, draftDevices)
                 baseConfig != null -> baseConfig
-                draftDevices.isNotEmpty() -> GatewayConfig(devices = draftDevices)
+                !useLocalConfig && draftDevices.isNotEmpty() -> GatewayConfig(devices = draftDevices)
                 else -> null
             }?.let { cfg ->
                 cfg.copy(devices = cfg.devices.filter { it.id !in excludedIds })

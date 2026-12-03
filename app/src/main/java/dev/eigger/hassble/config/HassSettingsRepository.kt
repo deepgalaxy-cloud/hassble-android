@@ -34,6 +34,7 @@ class HassSettingsRepository(private val context: Context) {
         private val KEY_HA_TOKEN_LAST_REFRESHED = longPreferencesKey("ha_token_last_refreshed")
         private val KEY_GIT_URL = stringPreferencesKey("git_url")
         private val KEY_GIT_TOKEN = stringPreferencesKey("git_token")
+        private val KEY_LOCAL_CONFIG_ENABLED = booleanPreferencesKey("local_config_enabled")
         private val KEY_TUYA_CLOUD_BASE_URL = stringPreferencesKey("tuya_cloud_base_url")
         private val KEY_TUYA_CLOUD_ACCESS_ID = stringPreferencesKey("tuya_cloud_access_id")
         private val KEY_TUYA_CLOUD_ACCESS_SECRET = stringPreferencesKey("tuya_cloud_access_secret")
@@ -95,6 +96,10 @@ class HassSettingsRepository(private val context: Context) {
 
     val gitToken: Flow<String?> = context.dataStore.data.map { prefs ->
         prefs[KEY_GIT_TOKEN]?.let { CredentialCipher.decrypt(it, KEY_GIT_TOKEN.name) }
+    }
+
+    val localConfigEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[KEY_LOCAL_CONFIG_ENABLED] ?: false
     }
 
     val tuyaCloudSettings: Flow<TuyaCloudSettings> = context.dataStore.data.map { prefs ->
@@ -326,6 +331,12 @@ class HassSettingsRepository(private val context: Context) {
             } else {
                 prefs.remove(KEY_GIT_TOKEN)
             }
+        }
+    }
+
+    suspend fun saveLocalConfigEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_LOCAL_CONFIG_ENABLED] = enabled
         }
     }
 

@@ -1,7 +1,9 @@
 package dev.eigger.hassble.service
 
 import android.content.Context
+import dev.eigger.hassble.config.EncryptedLocalConfigStore
 import dev.eigger.hassble.config.HassSettingsRepository
+import java.io.File
 import kotlinx.coroutines.flow.first
 
 internal sealed interface SavedStartOutcome {
@@ -20,7 +22,13 @@ internal suspend fun startGatewayFromSavedSettings(context: Context, repository:
     val refreshToken = repository.haRefreshToken.first()
     val gitUrl = repository.gitUrl.first()
     val gitToken = repository.gitToken.first()
-    if (url.isBlank() || token.isBlank() || gitUrl.isBlank()) return SavedStartOutcome.SettingsIncomplete
+    val useLocalConfig = repository.localConfigEnabled.first()
+    val hasConfigSource = if (useLocalConfig) {
+        EncryptedLocalConfigStore(File(context.filesDir, "config/local_config.enc")).exists()
+    } else {
+        gitUrl.isNotBlank()
+    }
+    if (url.isBlank() || token.isBlank() || !hasConfigSource) return SavedStartOutcome.SettingsIncomplete
     val error = BleGatewayService.start(context, url, token, refreshToken, gitUrl, gitToken)
     return if (error == null) SavedStartOutcome.Started else SavedStartOutcome.Failed(error)
 }

@@ -138,6 +138,7 @@ import dev.eigger.hassble.ble.DiscoveredAdvInstance
 import dev.eigger.hassble.ble.SensorLastValue
 import dev.eigger.hassble.config.AdvertisementInstanceMode
 import dev.eigger.hassble.config.ConfigLoader
+import dev.eigger.hassble.config.EncryptedLocalConfigStore
 import dev.eigger.hassble.config.ConfigTemplates
 import dev.eigger.hassble.config.ConfigTemplatesLoader
 import dev.eigger.hassble.config.ConfigMerger
@@ -249,6 +250,7 @@ private fun HomeScreen() {
     }
     val bundledTemplates = remember { ConfigTemplates.fromAssets(context) }
     val loader = remember { ConfigLoader(File(context.filesDir, "config_cache"), presets) }
+    val localConfigStore = remember { EncryptedLocalConfigStore(File(context.filesDir, "config/local_config.enc")) }
     val templatesLoader = remember {
         ConfigTemplatesLoader(File(context.filesDir, "templates_cache"), bundledTemplates, loader)
     }
@@ -298,6 +300,7 @@ private fun HomeScreen() {
     var tuyaCloudAccessIdInput by remember { mutableStateOf("") }
     var tuyaCloudAccessSecretInput by remember { mutableStateOf("") }
     var settingsLoaded by remember { mutableStateOf(false) }
+    var localConfigEnabled by remember { mutableStateOf<Boolean?>(null) }
 
     val gitUrlInput = remember(gitRepoInput, gitBranchInput) {
         if (gitRepoInput.isBlank()) "" else GitHubHelper.buildConfigUrl(gitRepoInput.trim(), gitBranchInput)
@@ -354,9 +357,9 @@ private fun HomeScreen() {
             repository.saveHaSettings(correctedUrl, tokenInput)
         }
     }
-    LaunchedEffect(gitUrlInput, gitTokenInput) {
+    LaunchedEffect(gitUrlInput, gitTokenInput, localConfigEnabled) {
         delay(1000)
-        if (gitRepoInput.isNotBlank()) {
+        if (localConfigEnabled != true && gitRepoInput.isNotBlank()) {
             repository.saveGitSettings(gitUrlInput, gitTokenInput.ifBlank { null })
         }
     }
@@ -407,6 +410,55 @@ private fun HomeScreen() {
     var missingPermCount by remember { mutableStateOf(0) }
 
     LaunchedEffect(Unit) {
+        localConfigEnabled = repository.localConfigEnabled.first()
+    }
+
+    val importLocalConfigLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) scope.launch {
+            isConfigLoading = true
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val yaml = readSelectedYaml(context, uri, EncryptedLocalConfigStore.MAX_CONFIG_BYTES)
+                    val parsed = loader.parseYaml(yaml)
+                    val errors = ConfigValidator.validate(parsed).filter { it.level == ValidationLevel.ERROR }
+                    check(errors.isEmpty()) {
+                        "Configuration validation failed (${errors.size} error(s)); previous config was kept"
+                    }
+                    // Clear the old plaintext cache before activating the encrypted local copy.
+                    loader.clearCache()
+                    localConfigStore.saveText(yaml)
+                    parsed
+                }
+            }
+            isConfigLoading = false
+            result.fold(
+                onSuccess = { parsed ->
+                    repository.saveLocalConfigEnabled(true)
+                    localConfigEnabled = true
+                    loadedConfig = parsed
+                    configError = null
+                    usingCachedConfig = false
+                    reloadTrigger++
+                    Toast.makeText(
+                        context,
+                        "config.yaml imported, validated, encrypted and activated locally",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                },
+                onFailure = { error ->
+                    Toast.makeText(
+                        context,
+                        "Local config import failed: ${error.localizedMessage ?: error::class.java.simpleName}",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                },
+            )
+        }
+    }
+
+    LaunchedEffect(Unit) {
         draftDevices = repository.loadDraftDevices()
     }
 
@@ -418,8 +470,8 @@ private fun HomeScreen() {
         draftDevices.map { it.id }.filterNot { it in remoteIds }.toSet()
     }
 
-    val cacheSavedAtMs = remember(gitUrlInput, usingCachedConfig) {
-        if (usingCachedConfig) loader.cacheSavedAt(gitUrlInput) else null
+    val cacheSavedAtMs = remember(gitUrlInput, usingCachedConfig, localConfigEnabled) {
+        if (localConfigEnabled != true && usingCachedConfig) loader.cacheSavedAt(gitUrlInput) else null
     }
 
     LaunchedEffect(onboardingComplete) {
@@ -427,39 +479,55 @@ private fun HomeScreen() {
         if (onboardingComplete == false) showOnboarding = true
     }
 
-    LaunchedEffect(gitUrlInput, gitTokenInput, templatesReloadTrigger) {
+    LaunchedEffect(gitUrlInput, gitTokenInput, templatesReloadTrigger, localConfigEnabled) {
+        val useLocalConfig = localConfigEnabled ?: return@LaunchedEffect
         isTemplatesLoading = true
-        val loaded = templatesLoader.load(gitUrlInput, gitTokenInput.ifBlank { null })
+        val loaded = templatesLoader.load(
+            if (useLocalConfig) "" else gitUrlInput,
+            if (useLocalConfig) null else gitTokenInput.ifBlank { null },
+        )
         configTemplates = loaded.templates
         templatesSource = loaded.source
         isTemplatesLoading = false
     }
 
-    LaunchedEffect(gitUrlInput, gitTokenInput, reloadTrigger) {
-        if (gitUrlInput.isNotBlank()) {
-            isConfigLoading = true
-            configError = null
-            val res = loader.load(gitUrlInput, gitTokenInput.ifBlank { null })
-            isConfigLoading = false
-            if (res.isSuccess) {
-                loadedConfig = res.getOrNull()
-                usingCachedConfig = false
-            } else {
-                configError = ConfigErrorMapper.message(context, res.exceptionOrNull())
-                loadedConfig = loader.loadCache(gitUrlInput)
-                usingCachedConfig = loadedConfig != null
-                if (usingCachedConfig) {
-                    Toast.makeText(context, context.getString(R.string.config_cache_toast), Toast.LENGTH_LONG).show()
+    LaunchedEffect(gitUrlInput, gitTokenInput, reloadTrigger, localConfigEnabled) {
+        val useLocalConfig = localConfigEnabled ?: return@LaunchedEffect
+        isConfigLoading = true
+        configError = null
+        val res: Result<GatewayConfig> = if (useLocalConfig) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val yaml = localConfigStore.readText()
+                        ?: error("No local config.yaml has been imported")
+                    loader.parseYaml(yaml)
                 }
             }
+        } else if (gitUrlInput.isBlank()) {
+            Result.failure(IllegalStateException("GitHub configuration URL is empty"))
         } else {
-            loadedConfig = loader.loadCache(gitUrlInput)
+            loader.load(gitUrlInput, gitTokenInput.ifBlank { null })
+        }
+        isConfigLoading = false
+        if (res.isSuccess) {
+            loadedConfig = res.getOrNull()
             usingCachedConfig = false
+        } else {
+            configError = if (useLocalConfig) {
+                res.exceptionOrNull()?.localizedMessage ?: "Could not load encrypted local config.yaml"
+            } else {
+                ConfigErrorMapper.message(context, res.exceptionOrNull())
+            }
+            loadedConfig = if (useLocalConfig) null else loader.loadCache(gitUrlInput)
+            usingCachedConfig = !useLocalConfig && loadedConfig != null
+            if (usingCachedConfig) {
+                Toast.makeText(context, context.getString(R.string.config_cache_toast), Toast.LENGTH_LONG).show()
+            }
         }
     }
 
-    LaunchedEffect(reloadTrigger, isRunning) {
-        if (isRunning && reloadTrigger > 0) {
+    LaunchedEffect(reloadTrigger, isRunning, localConfigEnabled) {
+        if (localConfigEnabled != null && isRunning && reloadTrigger > 0) {
             BleGatewayService.reloadConfig(context, gitUrlInput, gitTokenInput.ifBlank { null })
         }
     }
@@ -646,7 +714,7 @@ private fun HomeScreen() {
                     settingsLoaded = settingsLoaded,
                     connState = connState,
                     connectionIssue = connectionIssue,
-                    gitRepoConfigured = gitRepoInput.isNotBlank(),
+                    gitRepoConfigured = localConfigEnabled == true || gitRepoInput.isNotBlank(),
                     hasDraftDevices = draftDevices.isNotEmpty(),
                     enabledSensorCount = effectiveEnabledSensors.size,
                     onGoToSensorsTab = { selectedTab = 1 },
@@ -754,7 +822,9 @@ private fun HomeScreen() {
                     onStartGateway = {
                         scope.launch {
                             repository.saveHaSettings(urlInput, tokenInput)
-                            repository.saveGitSettings(gitUrlInput, gitTokenInput.ifBlank { null })
+                            if (localConfigEnabled != true) {
+                                repository.saveGitSettings(gitUrlInput, gitTokenInput.ifBlank { null })
+                            }
                             val refreshToken = repository.haRefreshToken.first()
                             BleGatewayService.start(
                                 context,
@@ -784,6 +854,15 @@ private fun HomeScreen() {
                     gitRepoInput = gitRepoInput,
                     gitBranchInput = gitBranchInput,
                     gitTokenInput = gitTokenInput,
+                    localConfigEnabled = localConfigEnabled == true,
+                    onImportLocalConfig = { importLocalConfigLauncher.launch(arrayOf("*/*")) },
+                    onUseGitConfig = {
+                        scope.launch {
+                            repository.saveLocalConfigEnabled(false)
+                            localConfigEnabled = false
+                            reloadTrigger++
+                        }
+                    },
                     deviceSearchText = sensorDeviceSearch,
                     onDeviceSearchChange = { sensorDeviceSearch = it },
                     draftDeviceCount = draftDevices.size,
@@ -1661,6 +1740,47 @@ private fun TuyaCloudSettingsSection(
 
 
 @Composable
+private fun LocalConfigSection(
+    enabled: Boolean,
+    onImport: () -> Unit,
+    onUseGitConfig: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Configuration source",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = if (enabled) {
+                    "Local encrypted config.yaml is active. HassBle reads it from private app storage; GitHub is not contacted for device configuration."
+                } else {
+                    "Import config.yaml from your phone to use a private, encrypted local copy without GitHub."
+                },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+            )
+            Button(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
+                Text(if (enabled) "Import updated config.yaml" else "Import local config.yaml")
+            }
+            if (enabled) {
+                TextButton(onClick = onUseGitConfig, modifier = Modifier.fillMaxWidth()) {
+                    Text("Switch back to GitHub configuration")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SensorsTabContent(
     isRunning: Boolean,
     isConfigLoading: Boolean,
@@ -1677,6 +1797,9 @@ private fun SensorsTabContent(
     gitRepoInput: String,
     gitBranchInput: String,
     gitTokenInput: String,
+    localConfigEnabled: Boolean,
+    onImportLocalConfig: () -> Unit,
+    onUseGitConfig: () -> Unit,
     deviceSearchText: String = "",
     onDeviceSearchChange: (String) -> Unit = {},
     draftDeviceCount: Int = 0,
@@ -1727,14 +1850,23 @@ private fun SensorsTabContent(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
-            GitConfigSection(
-                repoInput = gitRepoInput,
+            LocalConfigSection(
+                enabled = localConfigEnabled,
+                onImport = onImportLocalConfig,
+                onUseGitConfig = onUseGitConfig,
+            )
+        }
+        if (!localConfigEnabled) {
+            item {
+                GitConfigSection(
+                    repoInput = gitRepoInput,
                 branchInput = gitBranchInput,
                 tokenInput = gitTokenInput,
                 onRepoChange = onGitRepoChange,
                 onBranchChange = onGitBranchChange,
-                onTokenChange = onGitTokenChange,
-            )
+                    onTokenChange = onGitTokenChange,
+                )
+            }
         }
         item {
             ConfigToolsRow(
@@ -3653,6 +3785,26 @@ private fun saveLogsToDownloads(context: Context, logs: List<LogEntry>) {
         Toast.makeText(context, context.getString(R.string.logs_saved_to_downloads, fileName), Toast.LENGTH_LONG).show()
     } catch (e: Exception) {
         Toast.makeText(context, context.getString(R.string.logs_save_failed, e.message), Toast.LENGTH_LONG).show()
+    }
+}
+
+private fun readSelectedYaml(context: Context, uri: Uri, maxBytes: Int): String {
+    val input = context.contentResolver.openInputStream(uri)
+        ?: throw IllegalStateException("Could not open the selected YAML file")
+    input.use { stream ->
+        val output = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val count = stream.read(buffer)
+            if (count < 0) break
+            total += count
+            require(total <= maxBytes) {
+                "Configuration YAML exceeds the ${maxBytes / 1024} KB import limit"
+            }
+            output.write(buffer, 0, count)
+        }
+        return String(output.toByteArray(), Charsets.UTF_8).removePrefix("\uFEFF")
     }
 }
 
