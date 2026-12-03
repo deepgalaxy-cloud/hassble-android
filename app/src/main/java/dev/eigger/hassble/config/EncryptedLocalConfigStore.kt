@@ -70,7 +70,7 @@ class EncryptedLocalConfigStore(private val file: File) {
             throw IOException("Could not activate the newly imported local configuration")
         }
 
-        backupFile.delete()
+        // Keep the previous encrypted version as a one-generation recovery copy.
     }
 
     companion object {
