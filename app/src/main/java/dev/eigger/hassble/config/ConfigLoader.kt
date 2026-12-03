@@ -46,7 +46,7 @@ class ConfigLoader(
 
     fun loadCache(url: String): GatewayConfig? {
         val cacheFile = cacheFileFor(normalizeUrl(url))
-        return cacheFile.takeIf { it.exists() }?.let { parseYaml(it.readText()) }
+        return cacheFile.takeIf { it.exists() }?.let { parseYaml(readCacheText(it)) }
     }
 
     fun cacheSavedAt(url: String): Long? {
@@ -54,8 +54,18 @@ class ConfigLoader(
         return meta.takeIf { it.exists() }?.readText()?.toLongOrNull()
     }
 
+    private fun readCacheText(cacheFile: File): String {
+        val stored = cacheFile.readText()
+        if (CredentialCipher.isEncrypted(stored)) {
+            return CredentialCipher.decrypt(stored, CACHE_ASSOCIATED_DATA)
+        }
+        // Migrate cache files created by earlier app versions, which contained plaintext YAML.
+        writeCache(cacheFile, stored)
+        return stored
+    }
+
     private fun writeCache(cacheFile: File, text: String) {
-        cacheFile.writeText(text)
+        cacheFile.writeText(CredentialCipher.encrypt(text, CACHE_ASSOCIATED_DATA))
         cacheMetaFile(cacheFile).writeText(System.currentTimeMillis().toString())
     }
 
@@ -154,6 +164,8 @@ class ConfigLoader(
         name.endsWith(".yaml", ignoreCase = true) || name.endsWith(".yml", ignoreCase = true)
 
     companion object {
+        private const val CACHE_ASSOCIATED_DATA = "hassble:config-cache:v1"
+
         fun isHttpsUrl(url: String): Boolean = url.trim().startsWith("https://", ignoreCase = true)
 
         val sharedHttpClient: OkHttpClient = OkHttpClient.Builder()

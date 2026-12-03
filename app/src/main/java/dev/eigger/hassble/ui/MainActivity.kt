@@ -1860,10 +1860,10 @@ private fun SensorsTabContent(
             item {
                 GitConfigSection(
                     repoInput = gitRepoInput,
-                branchInput = gitBranchInput,
-                tokenInput = gitTokenInput,
-                onRepoChange = onGitRepoChange,
-                onBranchChange = onGitBranchChange,
+                    branchInput = gitBranchInput,
+                    tokenInput = gitTokenInput,
+                    onRepoChange = onGitRepoChange,
+                    onBranchChange = onGitBranchChange,
                     onTokenChange = onGitTokenChange,
                 )
             }

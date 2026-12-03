@@ -539,6 +539,13 @@ class BleGatewayService : Service() {
             val repository = HassSettingsRepository(applicationContext)
             val useLocalConfig = repository.localConfigEnabled.first()
             val localStore = EncryptedLocalConfigStore(File(filesDir, "config/local_config.enc"))
+            if (useLocalConfig) {
+                loader.clearCache()
+                LiveEventLogger.log(
+                    LogType.LINK,
+                    "Using encrypted local config.yaml; GitHub configuration fetch is disabled",
+                )
+            }
             val cachedConfig = if (useLocalConfig) {
                 null
             } else {
