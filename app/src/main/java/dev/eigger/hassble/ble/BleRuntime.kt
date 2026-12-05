@@ -729,7 +729,10 @@ class BleRuntime(
                         else -> null
                     }
                     val latestAutoConnect = resolved.id !in autoConnectDisabledIds
-                    val latestHasSensors = latest.sensors.any { isEnabled(resolved.id, it.key) }
+                    val latestInvalidKeys = ConfigValidator.errorKeys(validationIssues, resolved.id)
+                    val latestHasSensors = latest.sensors.any {
+                        it.key !in latestInvalidKeys && isEnabled(resolved.id, it.key)
+                    }
                     if (AutoConnectPolicy.shouldRelaunchConnectionJob(
                             latest.source,
                             latestAutoConnect,
