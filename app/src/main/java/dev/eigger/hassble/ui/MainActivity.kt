@@ -2941,11 +2941,11 @@ private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onD
         if (receivedResultCount == 1) {
             LiveEventLogger.log(
                 LogType.LINK,
-                "Manual BLE binding scan received its first raw advertisement (device=${currentDeviceConfig.value.id}, profileFilter=$currentApplyFilter)",
+                "Manual BLE binding scan received its first raw advertisement (device=${currentDeviceConfig.id}, profileFilter=$currentApplyFilter)",
             )
         }
         val matchesFilter = !currentApplyFilter || BindScanFilter.matches(
-            currentDeviceConfig.value,
+            currentDeviceConfig,
             address,
             name,
             advertisedServiceUuids,
@@ -2974,7 +2974,7 @@ private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onD
                     scanError = "Android BLE scan failed (error $errorCode)"
                     LiveEventLogger.log(
                         LogType.LINK,
-                        "[Error] Manual BLE binding scan failed (device=${currentDeviceConfig.value.id}, code=$errorCode)",
+                        "[Error] Manual BLE binding scan failed (device=${currentDeviceConfig.id}, code=$errorCode)",
                     )
                 }
             }
