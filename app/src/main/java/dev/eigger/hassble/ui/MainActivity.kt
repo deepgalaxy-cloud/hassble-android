@@ -2882,6 +2882,7 @@ private fun MacBasedChip(macBased: Boolean) {
     SourceBadge(text = label, color = color)
 }
 
+@SuppressLint("MissingPermission")
 @Composable
 private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onDeviceSelected: (String) -> Unit) {
     val context = LocalContext.current
@@ -2894,7 +2895,10 @@ private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onD
     var applyFilter by remember { mutableStateOf(true) }
     var scanError by remember { mutableStateOf<String?>(null) }
     var permissionRevision by remember { mutableIntStateOf(0) }
+    var scanRestartRevision by remember { mutableIntStateOf(0) }
+    var receivedResultCount by remember { mutableIntStateOf(0) }
     var activeScanner by remember { mutableStateOf<BluetoothLeScanner?>(null) }
+    val activeScannerState = rememberUpdatedState(activeScanner)
 
     val missingPermissions = remember(permissionRevision) {
         ScanPermissions.missingForDeviceBinding(Build.VERSION.SDK_INT) { permission ->
@@ -2940,6 +2944,13 @@ private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onD
             manufacturerPayload = { id -> scanRecord?.getManufacturerSpecificData(id) },
         )
         if (matchesFilter) {
+            receivedResultCount++
+            if (receivedResultCount == 1) {
+                LiveEventLogger.log(
+                    LogType.LINK,
+                    "Manual BLE binding scan received its first result (device=${currentDeviceConfig.value.id}, filtered=$currentApplyFilter)",
+                )
+            }
             val scanned = ScannedDevice(name, address, result.rssi)
             val existingIndex = devicesList.indexOfFirst { it.address == address }
             if (existingIndex >= 0) devicesList[existingIndex] = scanned else devicesList.add(scanned)
@@ -2960,6 +2971,10 @@ private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onD
                 handler.post {
                     isScanning = false
                     scanError = "Android BLE scan failed (error $errorCode)"
+                    LiveEventLogger.log(
+                        LogType.LINK,
+                        "[Error] Manual BLE binding scan failed (device=${currentDeviceConfig.value.id}, code=$errorCode)",
+                    )
                 }
             }
         }
@@ -2981,10 +2996,11 @@ private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onD
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(applyFilter, permissionRevision) {
+    LaunchedEffect(applyFilter, permissionRevision, scanRestartRevision) {
         runCatching { activeScanner?.stopScan(scanCallback) }
         activeScanner = null
         devicesList.clear()
+        receivedResultCount = 0
         isScanning = false
 
         val missing = ScanPermissions.missingForDeviceBinding(Build.VERSION.SDK_INT) { permission ->
@@ -3016,6 +3032,10 @@ private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onD
         try {
             // Scan without hardware filters so the bind dialog can discover nearby BLE devices.
             // HassBle's profile-specific filter is applied in acceptResult(), on the main thread.
+            LiveEventLogger.log(
+                LogType.LINK,
+                "Manual BLE binding scan starting (device=${deviceConfig.id}, profileFilter=$applyFilter, hardwareFilters=0, mode=LOW_LATENCY)",
+            )
             scanner.startScan(null, settings, scanCallback)
             activeScanner = scanner
             isScanning = true
@@ -3029,8 +3049,7 @@ private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onD
 
     DisposableEffect(scanCallback) {
         onDispose {
-            runCatching { adapter.bluetoothLeScanner?.stopScan(scanCallback) }
-            activeScanner = null
+            runCatching { activeScannerState.value?.stopScan(scanCallback) }
         }
     }
 
@@ -3077,11 +3096,19 @@ private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onD
                     }
                 }
 
-                if (missingPermissions.isNotEmpty()) {
-                    TextButton(
-                        onClick = { permissionLauncher.launch(missingPermissions.toTypedArray()) },
-                    ) {
-                        Text("Grant Bluetooth permissions")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    if (missingPermissions.isNotEmpty()) {
+                        TextButton(
+                            onClick = { permissionLauncher.launch(missingPermissions.toTypedArray()) },
+                        ) {
+                            Text("Grant Bluetooth permissions")
+                        }
+                    }
+                    TextButton(onClick = { scanRestartRevision++ }) {
+                        Text("Refresh scan")
                     }
                 }
 

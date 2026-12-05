@@ -156,19 +156,19 @@ class BleRuntime(
     private fun launchEventCollector() {
         val job = ws.events.onEach(::safeOnEvent).launchIn(scope)
         eventJob = job
-        watchCollector(job, "HA command collector", relaunchOnNormalEnd = true) { launchEventCollector() }
+        watchCollector(job, "HA command collector", relaunchOnEnd = true) { launchEventCollector() }
     }
 
     /**
-     * collector가 취소가 아닌 이유로 끝나면 로그를 남기고 [relaunch]로 다시 띄운다. 건별 격리로
-     * 끝날 일이 없어야 하지만, 끝났을 때 조용히 멈춰 있지 않게 하는 마지막 안전망이다.
+     * A collector may be restarted after normal or exceptional completion when enabled.
+     * The caller gates device jobs on auto-connect eligibility; manual one-shot jobs never restart.
      */
-    private fun watchCollector(job: Job, name: String, relaunchOnNormalEnd: Boolean, relaunch: () -> Unit) {
+    private fun watchCollector(job: Job, name: String, relaunchOnEnd: Boolean, relaunch: () -> Unit) {
         job.invokeOnCompletion { cause ->
             if (stopped || cause is CancellationException) return@invokeOnCompletion
             // This flag gates both normal and exceptional completion. A manual one-shot
             // connection must not be restarted just because its flow ended with an error.
-            if (!relaunchOnNormalEnd) return@invokeOnCompletion
+            if (!relaunchOnEnd) return@invokeOnCompletion
             collectorRestarts.incrementAndGet()
             LiveEventLogger.log(LogType.LINK,
                 "[Error] $name ended unexpectedly (${cause ?: "completed"}) — relaunching in ${COLLECTOR_RELAUNCH_DELAY_MS / 1000}s")
@@ -700,7 +700,7 @@ class BleRuntime(
         watchCollector(
             job,
             "device=${resolved.id} connection",
-            relaunchOnNormalEnd = shouldRelaunchConnectionJob,
+            relaunchOnEnd = shouldRelaunchConnectionJob,
         ) {
             if (deviceConnectionJobs[resolved.id] === job) {
                 // Use the current device config, never a captured object from an older apply().
@@ -750,7 +750,7 @@ class BleRuntime(
             val mode = if (adv.isEmpty()) BleScanModeOption.LOW_POWER else scanMode
             val job = scanner.scan(adv, mode, unfilteredScan, waitMacs).onEach(::safeOnReading).launchIn(scope)
             scanJob = job
-            watchCollector(job, "BLE scan collector", relaunchOnNormalEnd = true) {
+            watchCollector(job, "BLE scan collector", relaunchOnEnd = true) {
                 // 교체된 옛 세션이면 건드리지 않는다(새 세션은 이미 떠 있다).
                 if (scanJob === job) relaunchScan("scan collector ended unexpectedly")
             }

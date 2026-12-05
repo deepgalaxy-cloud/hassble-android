@@ -33,8 +33,8 @@
     <string name="bound_in_config">Fixed in Config (MAC: %1$s)</string>
     <string name="connected_mac">Connected: %1$s</string>
     <string name="bound_mac">Bound: %1$s</string>
-    <string name="rebind">Reset</string>
-    <string name="unbind">Disconnect</string>
+    <string name="rebind">Rebind</string>
+    <string name="unbind">Unbind</string>
     <string name="connection_needed">Connection Needed</string>
     <string name="bind_connect">Connect / Bind</string>
     <string name="unknown_device">Unknown Device</string>
