@@ -542,7 +542,6 @@ private fun HomeScreen() {
 
     LaunchedEffect(effectiveConfig) {
         val config = effectiveConfig ?: return@LaunchedEffect
-        repository.initAutoConnectFromConfig(config.devices)
         repository.syncEnabledSensors(config)
     }
 
@@ -2937,13 +2936,6 @@ private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onD
             // Tuya FD50 devices can put the UUID in Service Data without listing it separately.
             scanRecord?.serviceData?.keys?.forEach { add(it.uuid.toString().uppercase()) }
         }
-        receivedResultCount++
-        if (receivedResultCount == 1) {
-            LiveEventLogger.log(
-                LogType.LINK,
-                "Manual BLE binding scan received its first raw advertisement (device=${currentDeviceConfig.value.id}, profileFilter=$currentApplyFilter)",
-            )
-        }
         val matchesFilter = !currentApplyFilter || BindScanFilter.matches(
             currentDeviceConfig.value,
             address,
@@ -2952,6 +2944,13 @@ private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onD
             manufacturerPayload = { id -> scanRecord?.getManufacturerSpecificData(id) },
         )
         if (matchesFilter) {
+            receivedResultCount++
+            if (receivedResultCount == 1) {
+                LiveEventLogger.log(
+                    LogType.LINK,
+                    "Manual BLE binding scan received its first result (device=${currentDeviceConfig.value.id}, filtered=$currentApplyFilter)",
+                )
+            }
             val scanned = ScannedDevice(name, address, result.rssi)
             val existingIndex = devicesList.indexOfFirst { it.address == address }
             if (existingIndex >= 0) devicesList[existingIndex] = scanned else devicesList.add(scanned)

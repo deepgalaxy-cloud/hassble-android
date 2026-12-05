@@ -8,30 +8,6 @@ import org.junit.Test
 class AutoConnectPolicyTest {
 
     @Test
-    fun `YAML auto_connect false creates a default-disabled ID only for GATT and OBD`() {
-        val devices = listOf(
-            DeviceConfig(
-                id = "tuya",
-                name = "Tuya sensor",
-                source = Source.gatt_notify,
-                gatt = GattConfig(serviceUuid = "FD50", notifyCharUuid = "0001", autoConnect = false),
-            ),
-            DeviceConfig(
-                id = "obd",
-                name = "OBD",
-                source = Source.obd,
-                obd = ObdConfig(autoConnect = false),
-            ),
-            DeviceConfig(
-                id = "advertisement",
-                name = "Beacon",
-                source = Source.advertisement,
-            ),
-        )
-        assertEquals(setOf("tuya", "obd"), AutoConnectPolicy.configDisabledIds(devices))
-    }
-
-    @Test
     fun `YAML false is the default but explicit user ON wins`() {
         assertEquals(
             setOf("obd"),

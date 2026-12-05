@@ -12,7 +12,7 @@ import java.net.URI
 /**
  * git / raw URL에서 설정을 가져와 파싱하고 preset을 펼친다.
  * URL에 포함된 파일 경로(config.yaml 등)를 그대로 사용한다.
- *  - 네트워크/파싱 실패 시 해당 URL 전용 캐시 파일로 폴백
+ *  - remote request/parse failures are returned to the caller; cache fallback is an explicit caller decision
  */
 class ConfigLoader(
     private val cacheDir: File,

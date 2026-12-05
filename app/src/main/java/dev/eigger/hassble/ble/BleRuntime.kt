@@ -388,6 +388,13 @@ class BleRuntime(
 
             val needsRestart = isNewDevice || configChanged || boundMacChanged || autoConnectChanged || sensorsChanged || errorsChanged
 
+            if (autoConnectChanged) {
+                LiveEventLogger.log(
+                    LogType.LINK,
+                    "device=$deviceId: auto-connect changed to ${if (deviceId in autoConnectDisabledIds) "OFF" else "ON"}; connection lifecycle will be reapplied",
+                )
+            }
+
             if (needsRestart) {
                 // async HA cleanup이 진행 중인 device는 그 완료를 기다리지 않고 skip
                 // (이전 async 블록이 구 config로 startDevice를 호출하는 것을 방지)
