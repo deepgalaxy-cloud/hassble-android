@@ -604,7 +604,12 @@ class BleRuntime(
             else -> null
         }
         val autoConnectEnabled = resolved.id !in autoConnectDisabledIds
-        val hasEnabledSensors = resolved.sensors.any { isEnabled(resolved.id, it.key) }
+        val invalidSensorKeys = ConfigValidator.errorKeys(validationIssues, resolved.id)
+        val activeSensorKeys = resolved.sensors
+            .map { it.key }
+            .filter { it !in invalidSensorKeys && isEnabled(resolved.id, it) }
+            .toSet()
+        val hasEnabledSensors = activeSensorKeys.isNotEmpty()
         val shouldRelaunchConnectionJob = AutoConnectPolicy.shouldRelaunchConnectionJob(
             source = resolved.source,
             autoConnectEnabled = autoConnectEnabled,
@@ -643,7 +648,7 @@ class BleRuntime(
                 Source.gatt_notify -> {
                     val mac = resolved.gatt?.mac
                     if (!mac.isNullOrBlank() && (forceConnect || d.id !in autoConnectDisabledIds)) {
-                        val keys = resolved.sensors.map { it.key }.filter { isEnabled(resolved.id, it) }.toSet()
+                        val keys = activeSensorKeys
                         if (keys.isNotEmpty()) {
                             val autoReconnect = d.id !in autoConnectDisabledIds
                             var skipScan = forceConnect  // 첫 수동 연결만 스캔 생략, 이후 재연결은 항상 광고 대기
@@ -672,7 +677,7 @@ class BleRuntime(
                 Source.obd -> {
                     val mac = resolved.obd?.mac
                     if (!mac.isNullOrBlank() && (forceConnect || d.id !in autoConnectDisabledIds)) {
-                        val keys = resolved.sensors.map { it.key }.filter { isEnabled(resolved.id, it) }.toSet()
+                        val keys = activeSensorKeys
                         if (keys.isNotEmpty()) {
                             val autoReconnect = d.id !in autoConnectDisabledIds
                             var skipScan = forceConnect  // 첫 수동 연결만 스캔 생략, 이후 재연결은 광고 대기
