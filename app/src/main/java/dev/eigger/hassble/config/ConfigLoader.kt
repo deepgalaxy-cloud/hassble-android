@@ -1,6 +1,7 @@
 package dev.eigger.hassble.config
 
 import com.charleskorn.kaml.Yaml
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -25,7 +26,7 @@ class ConfigLoader(
     suspend fun load(url: String, token: String? = null): Result<GatewayConfig> =
         withContext(Dispatchers.IO) {
             val normalizedUrl = normalizeUrl(url)
-            runCatching {
+            try {
                 require(normalizedUrl.isNotBlank()) { "GitHub configuration URL is empty" }
                 val cacheFile = cacheFileFor(normalizedUrl)
                 val req = Request.Builder().url(normalizedUrl).apply {
@@ -33,13 +34,20 @@ class ConfigLoader(
                         header("Authorization", "Bearer $token")
                     }
                 }.build()
-                http.newCall(req).execute().use { resp ->
+                val config = http.newCall(req).execute().use { resp ->
                     check(resp.isSuccessful) { "HTTP ${resp.code}" }
                     val text = resp.body!!.string()
-                    val config = parseYaml(text)
+                    val parsed = parseYaml(text)
                     writeCache(cacheFile, text)
-                    config
+                    parsed
                 }
+                Result.success(config)
+            } catch (e: CancellationException) {
+                // A superseded reload must stop here; never turn coroutine cancellation into a
+                // fetch failure that could allow its stale config/cache to overwrite a newer load.
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
             }
         }
 
