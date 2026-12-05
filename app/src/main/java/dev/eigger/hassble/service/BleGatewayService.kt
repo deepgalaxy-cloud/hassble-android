@@ -566,7 +566,22 @@ class BleGatewayService : Service() {
             val baseConfig = if (fetch.isSuccess) {
                 fetch.getOrNull()
             } else {
-                if (!useLocalConfig) _usingCachedConfig.value = true
+                val reason = fetch.exceptionOrNull()?.localizedMessage
+                    ?: fetch.exceptionOrNull()?.javaClass?.simpleName
+                    ?: "unknown error"
+                if (!useLocalConfig) {
+                    _usingCachedConfig.value = cachedConfig != null
+                    LiveEventLogger.log(
+                        LogType.LINK,
+                        if (cachedConfig != null) {
+                            "GitHub config fetch failed ($reason); using the encrypted cached config"
+                        } else {
+                            "[Error] GitHub config fetch failed ($reason); no cached config is available"
+                        },
+                    )
+                } else {
+                    LiveEventLogger.log(LogType.LINK, "[Error] Local config load failed ($reason)")
+                }
                 cachedConfig
             }
             // Only a successfully parsed configuration source may prune exclusion history.
@@ -575,14 +590,30 @@ class BleGatewayService : Service() {
                 repository.pruneExcludedDeviceIds(sourceIds)
             }
             val excludedIds = repository.excludedDevices.first()
-            val config = when {
+            val configBeforeExclusions = when {
                 baseConfig != null && draftDevices.isNotEmpty() ->
                     ConfigMerger.merge(baseConfig, draftDevices)
                 baseConfig != null -> baseConfig
                 !useLocalConfig && draftDevices.isNotEmpty() -> GatewayConfig(devices = draftDevices)
                 else -> null
-            }?.let { cfg ->
+            }
+            val config = configBeforeExclusions?.let { cfg ->
+                val excludedFromSource = cfg.devices.map { it.id }.filter { it in excludedIds }
+                if (excludedFromSource.isNotEmpty()) {
+                    LiveEventLogger.log(
+                        LogType.LINK,
+                        "Config exclusion state hides ${excludedFromSource.size} configured device(s): ${excludedFromSource.joinToString()}"
+                    )
+                }
                 cfg.copy(devices = cfg.devices.filter { it.id !in excludedIds })
+            }
+            if (configBeforeExclusions != null && configBeforeExclusions.devices.isNotEmpty() &&
+                config?.devices.isNullOrEmpty()
+            ) {
+                LiveEventLogger.log(
+                    LogType.LINK,
+                    "[Warning] All configured devices are currently excluded from HassBle's device list",
+                )
             }
 
             if (config == null) {

@@ -26,6 +26,7 @@ class ConfigLoader(
         withContext(Dispatchers.IO) {
             val normalizedUrl = normalizeUrl(url)
             runCatching {
+                require(normalizedUrl.isNotBlank()) { "GitHub configuration URL is empty" }
                 val cacheFile = cacheFileFor(normalizedUrl)
                 val req = Request.Builder().url(normalizedUrl).apply {
                     if (token != null && isTrustedGitHubRawUrl(normalizedUrl)) {
@@ -39,8 +40,6 @@ class ConfigLoader(
                     writeCache(cacheFile, text)
                     config
                 }
-            }.recoverCatching { e ->
-                loadCache(url) ?: throw e
             }
         }
 

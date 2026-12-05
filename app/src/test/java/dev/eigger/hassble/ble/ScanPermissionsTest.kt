@@ -23,6 +23,28 @@ class ScanPermissionsTest {
     }
 
     @Test
+    fun `manual binding also requires CONNECT on API 31 and later`() {
+        assertEquals(
+            listOf(
+                ScanPermissions.BLUETOOTH_SCAN,
+                ScanPermissions.ACCESS_FINE_LOCATION,
+                ScanPermissions.BLUETOOTH_CONNECT,
+            ),
+            ScanPermissions.requiredForDeviceBinding(31),
+        )
+        assertEquals(
+            listOf(ScanPermissions.ACCESS_FINE_LOCATION),
+            ScanPermissions.requiredForDeviceBinding(28),
+        )
+        assertEquals(
+            listOf(ScanPermissions.BLUETOOTH_CONNECT),
+            ScanPermissions.missingForDeviceBinding(33) {
+                it == ScanPermissions.BLUETOOTH_SCAN || it == ScanPermissions.ACCESS_FINE_LOCATION
+            },
+        )
+    }
+
+    @Test
     fun `missing lists only the denied ones`() {
         val granted = setOf(ScanPermissions.BLUETOOTH_SCAN)
         assertEquals(listOf(ScanPermissions.ACCESS_FINE_LOCATION), ScanPermissions.missing(33) { it in granted })

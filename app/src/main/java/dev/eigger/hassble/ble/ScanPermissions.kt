@@ -12,11 +12,19 @@ package dev.eigger.hassble.ble
 object ScanPermissions {
     const val BLUETOOTH_SCAN = "android.permission.BLUETOOTH_SCAN"
     const val ACCESS_FINE_LOCATION = "android.permission.ACCESS_FINE_LOCATION"
+    const val BLUETOOTH_CONNECT = "android.permission.BLUETOOTH_CONNECT"
 
     fun required(sdkInt: Int): List<String> =
         if (sdkInt >= 31) listOf(BLUETOOTH_SCAN, ACCESS_FINE_LOCATION) else listOf(ACCESS_FINE_LOCATION)
 
+    /** Manual binding also reads BluetoothDevice.name/address, needing CONNECT on API 31+. */
+    fun requiredForDeviceBinding(sdkInt: Int): List<String> =
+        if (sdkInt >= 31) required(sdkInt) + BLUETOOTH_CONNECT else required(sdkInt)
+
     /** [isGranted]가 false를 주는 필수 권한 목록. 비어 있으면 스캔 가능. */
     fun missing(sdkInt: Int, isGranted: (String) -> Boolean): List<String> =
         required(sdkInt).filterNot(isGranted)
+
+    fun missingForDeviceBinding(sdkInt: Int, isGranted: (String) -> Boolean): List<String> =
+        requiredForDeviceBinding(sdkInt).filterNot(isGranted)
 }

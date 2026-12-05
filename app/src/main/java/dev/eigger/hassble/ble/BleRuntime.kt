@@ -2,6 +2,7 @@ package dev.eigger.hassble.ble
 
 import dev.eigger.hassble.service.BleGatewayService
 import dev.eigger.hassble.config.AdvertiseCounterMode
+import dev.eigger.hassble.config.AutoConnectPolicy
 import dev.eigger.hassble.config.AdvertisementInstanceMode
 import dev.eigger.hassble.config.effectiveStateClass
 import dev.eigger.hassble.config.BleScanModeOption
@@ -165,8 +166,9 @@ class BleRuntime(
     private fun watchCollector(job: Job, name: String, relaunchOnNormalEnd: Boolean, relaunch: () -> Unit) {
         job.invokeOnCompletion { cause ->
             if (stopped || cause is CancellationException) return@invokeOnCompletion
-            // 기기 연결 flow는 auto_connect가 꺼져 있으면 정상 종료한다 — 그건 의도된 끝이다.
-            if (cause == null && !relaunchOnNormalEnd) return@invokeOnCompletion
+            // This flag gates both normal and exceptional completion. A manual one-shot
+            // connection must not be restarted just because its flow ended with an error.
+            if (!relaunchOnNormalEnd) return@invokeOnCompletion
             collectorRestarts.incrementAndGet()
             LiveEventLogger.log(LogType.LINK,
                 "[Error] $name ended unexpectedly (${cause ?: "completed"}) — relaunching in ${COLLECTOR_RELAUNCH_DELAY_MS / 1000}s")
@@ -211,6 +213,7 @@ class BleRuntime(
     private fun startTuyaRecoveryWatchdog(d: DeviceConfig) {
         val tuya = d.gatt?.tuyaBleV4 ?: return
         if (d.source != Source.gatt_notify || d.id in autoConnectDisabledIds) return
+        if (resolveDeviceMac(d).gatt?.mac.isNullOrBlank()) return
         val invalidKeys = ConfigValidator.errorKeys(validationIssues, d.id)
         if (d.sensors.none { isEnabled(d.id, it.key) && it.key !in invalidKeys }) return
 
@@ -588,6 +591,39 @@ class BleRuntime(
         declareAndPrepare(d)
 
         val resolved = resolveDeviceMac(d)
+        val connectionMac = when (resolved.source) {
+            Source.gatt_notify -> resolved.gatt?.mac
+            Source.obd -> resolved.obd?.mac
+            else -> null
+        }
+        val autoConnectEnabled = resolved.id !in autoConnectDisabledIds
+        val hasEnabledSensors = resolved.sensors.any { isEnabled(resolved.id, it.key) }
+        val shouldRelaunchConnectionJob = AutoConnectPolicy.shouldRelaunchConnectionJob(
+            source = resolved.source,
+            autoConnectEnabled = autoConnectEnabled,
+            mac = connectionMac,
+            hasEnabledSensors = hasEnabledSensors,
+        )
+        if (resolved.source == Source.gatt_notify || resolved.source == Source.obd) {
+            when {
+                connectionMac.isNullOrBlank() -> {
+                    onLinkStatus(DeviceLinkStatus(resolved.id, DeviceLinkState.Disconnected, connectionMac))
+                    LiveEventLogger.log(LogType.LINK, "device=${resolved.id}: connection not started — no configured or bound MAC")
+                }
+                !hasEnabledSensors -> {
+                    onLinkStatus(DeviceLinkStatus(resolved.id, DeviceLinkState.Disconnected, connectionMac))
+                    LiveEventLogger.log(LogType.LINK, "device=${resolved.id}: connection not started — no enabled sensors")
+                }
+                !autoConnectEnabled && !forceConnect -> {
+                    onLinkStatus(DeviceLinkStatus(resolved.id, DeviceLinkState.Disconnected, connectionMac))
+                    LiveEventLogger.log(LogType.LINK, "device=${resolved.id}: auto-connect disabled; waiting for manual connect")
+                }
+                else -> LiveEventLogger.log(
+                    LogType.LINK,
+                    "device=${resolved.id}: connection job starting (autoConnect=$autoConnectEnabled, forceConnect=$forceConnect, enabledSensors=$hasEnabledSensors)",
+                )
+            }
+        }
         val job = scope.launch {
             val selfJob = coroutineContext[kotlinx.coroutines.Job]
             val oldJob = deviceConnectionJobs[resolved.id]
@@ -661,8 +697,36 @@ class BleRuntime(
         deviceConnectionJobs[resolved.id] = job
         // 수신값 처리는 건별로 격리돼 있지만, 그래도 Error 등이 연결 flow를 끝내면 그 기기는 재시작 전까지
         // 끊긴 채로 남는다. 스캔 collector와 같은 안전망을 둔다. 교체·삭제된 기기면 건드리지 않는다.
-        watchCollector(job, "device=${resolved.id} connection", relaunchOnNormalEnd = false) {
-            if (deviceConnectionJobs[resolved.id] === job && devices[d.id] != null) startDevice(d)
+        watchCollector(
+            job,
+            "device=${resolved.id} connection",
+            relaunchOnNormalEnd = shouldRelaunchConnectionJob,
+        ) {
+            if (deviceConnectionJobs[resolved.id] === job) {
+                // Use the current device config, never a captured object from an older apply().
+                val latest = devices[resolved.id] ?: return@watchCollector
+                val latestMac = when (latest.source) {
+                    Source.gatt_notify -> latest.gatt?.mac
+                    Source.obd -> latest.obd?.mac
+                    else -> null
+                }
+                val latestAutoConnect = resolved.id !in autoConnectDisabledIds
+                val latestHasSensors = latest.sensors.any { isEnabled(resolved.id, it.key) }
+                if (AutoConnectPolicy.shouldRelaunchConnectionJob(
+                        latest.source,
+                        latestAutoConnect,
+                        latestMac,
+                        latestHasSensors,
+                    )
+                ) {
+                    startDevice(latest)
+                } else {
+                    LiveEventLogger.log(
+                        LogType.LINK,
+                        "device=${resolved.id}: connection job ended; no automatic retry (autoConnect=$latestAutoConnect, macPresent=${!latestMac.isNullOrBlank()}, enabledSensors=$latestHasSensors)",
+                    )
+                }
+            }
         }
         startTuyaRecoveryWatchdog(d)
     }

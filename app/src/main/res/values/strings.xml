@@ -22,7 +22,7 @@
     <string name="git_token_optional">Git Access Token (Optional)</string>
     <string name="devices_adapters_list">Devices &amp; Adapters</string>
     <string name="config_load_error">Cannot load configuration:\n%1$s</string>
-    <string name="no_devices_configured">No devices configured. Enter Git URL in the Gateway tab to load settings.</string>
+    <string name="no_devices_configured">No device profiles are currently available. Check the loaded config and any device exclusions.</string>
     <string name="fill_all_fields_toast">Please fill in all HA settings and configuration URL.</string>
     <string name="stop_gateway">Stop Gateway</string>
     <string name="start_gateway">Start Gateway</string>

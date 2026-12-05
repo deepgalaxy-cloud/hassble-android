@@ -3,12 +3,16 @@ package dev.eigger.hassble.ui
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
+import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Bundle
 import android.provider.MediaStore
 import android.widget.Toast
@@ -518,7 +522,11 @@ private fun HomeScreen() {
             } else {
                 ConfigErrorMapper.message(context, res.exceptionOrNull())
             }
-            loadedConfig = if (useLocalConfig) null else loader.loadCache(gitUrlInput)
+            loadedConfig = if (useLocalConfig) {
+                null
+            } else {
+                runCatching { loader.loadCache(gitUrlInput) }.getOrNull()
+            }
             usingCachedConfig = !useLocalConfig && loadedConfig != null
             if (usingCachedConfig) {
                 Toast.makeText(context, context.getString(R.string.config_cache_toast), Toast.LENGTH_LONG).show()
@@ -2879,84 +2887,157 @@ private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onD
     val context = LocalContext.current
     val manager = remember { context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager }
     val adapter = remember { manager.adapter }
-    val scanner = remember { adapter?.bluetoothLeScanner }
-    // API 26–30 has no BLUETOOTH_SCAN runtime permission: ACCESS_FINE_LOCATION is required.
-    // API 31+ requires both BLUETOOTH_SCAN and ACCESS_FINE_LOCATION (neverForLocation is not used).
-    val scanPermissionsMissing = ScanPermissions.missing(Build.VERSION.SDK_INT) { permission ->
-        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
-    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val handler = remember { Handler(Looper.getMainLooper()) }
     val devicesList = remember { mutableStateListOf<ScannedDevice>() }
     var isScanning by remember { mutableStateOf(false) }
     var applyFilter by remember { mutableStateOf(true) }
-    // The ScanCallback is remembered, so read the latest switch value instead of capturing
-    // the initial value (otherwise turning the filter off keeps filtering with the old value).
+    var scanError by remember { mutableStateOf<String?>(null) }
+    var permissionRevision by remember { mutableIntStateOf(0) }
+    var activeScanner by remember { mutableStateOf<BluetoothLeScanner?>(null) }
+
+    val missingPermissions = remember(permissionRevision) {
+        ScanPermissions.missingForDeviceBinding(Build.VERSION.SDK_INT) { permission ->
+            ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        permissionRevision++
+        if (result.values.any { granted -> !granted }) {
+            scanError = "Bluetooth permissions were not granted. Allow the requested permissions to scan and bind a device."
+        } else {
+            scanError = null
+        }
+    }
+
     val currentApplyFilter by rememberUpdatedState(applyFilter)
-    val targetServiceUuid = if (deviceConfig.source == Source.gatt_notify) deviceConfig.gatt?.serviceUuid else if (deviceConfig.source == Source.obd) deviceConfig.obd?.serviceUuid else null
+    val currentDeviceConfig by rememberUpdatedState(deviceConfig)
+    val targetServiceUuid = if (deviceConfig.source == Source.gatt_notify) {
+        deviceConfig.gatt?.serviceUuid
+    } else if (deviceConfig.source == Source.obd) {
+        deviceConfig.obd?.serviceUuid
+    } else {
+        null
+    }
+
+    fun acceptResult(result: ScanResult) {
+        val address = runCatching { result.device.address }.getOrNull() ?: return
+        val name = runCatching { result.device.name }.getOrNull()
+            ?: context.getString(R.string.unknown_device)
+        val scanRecord = result.scanRecord
+        val advertisedServiceUuids = buildList {
+            scanRecord?.serviceUuids?.forEach { add(it.uuid.toString().uppercase()) }
+            // Tuya FD50 devices can put the UUID in Service Data without listing it separately.
+            scanRecord?.serviceData?.keys?.forEach { add(it.uuid.toString().uppercase()) }
+        }
+        val matchesFilter = !currentApplyFilter || BindScanFilter.matches(
+            currentDeviceConfig.value,
+            address,
+            name,
+            advertisedServiceUuids,
+            manufacturerPayload = { id -> scanRecord?.getManufacturerSpecificData(id) },
+        )
+        if (matchesFilter) {
+            val scanned = ScannedDevice(name, address, result.rssi)
+            val existingIndex = devicesList.indexOfFirst { it.address == address }
+            if (existingIndex >= 0) devicesList[existingIndex] = scanned else devicesList.add(scanned)
+        }
+    }
+
     val scanCallback = remember {
         object : ScanCallback() {
-            // BLUETOOTH_CONNECT is required for BluetoothDevice.getName() on API 31+. Safe here:
-            // onScanResult only fires while an active scan is running, which is gated behind a
-            // BLUETOOTH_SCAN permission check below before startScan() is called.
-            @SuppressLint("MissingPermission")
             override fun onScanResult(callbackType: Int, result: ScanResult) {
-                val name = result.device.name ?: context.getString(R.string.unknown_device)
-                val address = result.device.address
-                val rssi = result.rssi
-                val scanRecord = result.scanRecord
-                val advertisedServiceUuids = buildList {
-                    scanRecord?.serviceUuids?.forEach { add(it.uuid.toString().uppercase()) }
-                    // Tuya FD50 devices can put the UUID in Service Data without listing it
-                    // separately in the service-UUID AD structure. Include those UUID keys too.
-                    scanRecord?.serviceData?.keys?.forEach { add(it.uuid.toString().uppercase()) }
-                }
-                val matchesFilter = !currentApplyFilter || BindScanFilter.matches(
-                    deviceConfig, address, name, advertisedServiceUuids,
-                    manufacturerPayload = { id -> scanRecord?.getManufacturerSpecificData(id) },
-                )
-                if (matchesFilter) {
-                    val existingIndex = devicesList.indexOfFirst { it.address == address }
-                    if (existingIndex != -1) devicesList[existingIndex] = ScannedDevice(name, address, rssi) else devicesList.add(ScannedDevice(name, address, rssi))
-                }
+                handler.post { acceptResult(result) }
+            }
+
+            override fun onBatchScanResults(results: MutableList<ScanResult>) {
+                handler.post { results.forEach(::acceptResult) }
             }
 
             override fun onScanFailed(errorCode: Int) {
-                isScanning = false
-                Toast.makeText(context, "BLE scan failed (error $errorCode)", Toast.LENGTH_LONG).show()
+                handler.post {
+                    isScanning = false
+                    scanError = "Android BLE scan failed (error $errorCode)"
+                }
             }
         }
     }
-    LaunchedEffect(applyFilter) {
-        if (scanner != null && scanPermissionsMissing.isEmpty()) {
-            if (adapter.isEnabled) {
-                // Toggling the filter restarts this scan session with the same callback.
-                runCatching { scanner.stopScan(scanCallback) }
-                devicesList.clear()
-                isScanning = true
-                runCatching { scanner.startScan(scanCallback) }
-                    .onFailure {
-                        isScanning = false
-                        Toast.makeText(context, "BLE scan failed: ${it.message}", Toast.LENGTH_LONG).show()
-                    }
-            } else Toast.makeText(context, context.getString(R.string.enable_bluetooth_toast), Toast.LENGTH_SHORT).show()
-        } else {
-            isScanning = false
-            if (scanPermissionsMissing.isNotEmpty()) {
-                Toast.makeText(
-                    context,
-                    "BLE scan permission missing: " + scanPermissionsMissing.joinToString(),
-                    Toast.LENGTH_LONG,
-                ).show()
-            }
+
+    // Request permissions specifically for this binding flow instead of silently presenting
+    // an empty list when Android has revoked one of them.
+    LaunchedEffect(Unit) {
+        if (missingPermissions.isNotEmpty()) {
+            permissionLauncher.launch(missingPermissions.toTypedArray())
         }
     }
-    DisposableEffect(Unit) {
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) permissionRevision++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(applyFilter, permissionRevision) {
+        runCatching { activeScanner?.stopScan(scanCallback) }
+        activeScanner = null
+        devicesList.clear()
+        isScanning = false
+
+        val missing = ScanPermissions.missingForDeviceBinding(Build.VERSION.SDK_INT) { permission ->
+            ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            scanError = "Missing Bluetooth permission: ${missing.joinToString { it.substringAfterLast('.') }}"
+            return@LaunchedEffect
+        }
+        if (!adapter.isEnabled) {
+            scanError = "Bluetooth is turned off"
+            return@LaunchedEffect
+        }
+
+        // Reacquire the platform scanner for every scan start. Do not retain a stale
+        // BluetoothLeScanner across Bluetooth stack resets or permission transitions.
+        val scanner = adapter.bluetoothLeScanner
+        if (scanner == null) {
+            scanError = "Android did not provide a BLE scanner. Close and reopen this scan dialog after Bluetooth is ready."
+            return@LaunchedEffect
+        }
+
+        val settings = ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
+            .setReportDelay(0L)
+            .build()
+
+        try {
+            // Scan without hardware filters so the bind dialog can discover nearby BLE devices.
+            // HassBle's profile-specific filter is applied in acceptResult(), on the main thread.
+            scanner.startScan(null, settings, scanCallback)
+            activeScanner = scanner
+            isScanning = true
+            scanError = null
+        } catch (e: SecurityException) {
+            scanError = "BLE scan permission was rejected by Android: ${e.message ?: "SecurityException"}"
+        } catch (e: Exception) {
+            scanError = "Could not start BLE scan: ${e.localizedMessage ?: e::class.java.simpleName}"
+        }
+    }
+
+    DisposableEffect(scanCallback) {
         onDispose {
-            if (scanner != null && scanPermissionsMissing.isEmpty()) runCatching { scanner.stopScan(scanCallback) }
+            runCatching { adapter.bluetoothLeScanner?.stopScan(scanCallback) }
+            activeScanner = null
         }
     }
+
     val sortedDevices = remember(devicesList.toList()) {
         devicesList.sortedByDescending { it.rssi }
     }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -2969,34 +3050,126 @@ private fun BleScanDialog(deviceConfig: DeviceConfig, onDismiss: () -> Unit, onD
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         ) {
             Column(modifier = Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(text = stringResource(R.string.search_bluetooth_device), fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.White)
-                        Text(text = stringResource(R.string.find_target_for, deviceConfig.name), fontSize = 12.sp, color = Color.Gray)
+                        Text(
+                            text = stringResource(R.string.search_bluetooth_device),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = stringResource(R.string.find_target_for, deviceConfig.name),
+                            fontSize = 12.sp,
+                            color = Color.Gray,
+                        )
                     }
-                    if (isScanning) CircularProgressIndicator(modifier = Modifier.size(20.dp), color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp)
+                    if (isScanning) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            strokeWidth = 2.dp,
+                        )
+                    }
                 }
+
+                if (missingPermissions.isNotEmpty()) {
+                    TextButton(
+                        onClick = { permissionLauncher.launch(missingPermissions.toTypedArray()) },
+                    ) {
+                        Text("Grant Bluetooth permissions")
+                    }
+                }
+
+                scanError?.let {
+                    Text(
+                        text = it,
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp,
+                    )
+                }
+
                 if (targetServiceUuid != null) {
-                    Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.15f)).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.Black.copy(alpha = 0.15f))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(text = stringResource(R.string.service_match_filter), fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
-                            Text(text = "UUID: ${targetServiceUuid.take(8)}...", fontSize = 11.sp, color = Color.Gray)
+                            Text(
+                                text = stringResource(R.string.service_match_filter),
+                                fontSize = 13.sp,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "UUID: ${targetServiceUuid.take(8)}...",
+                                fontSize = 11.sp,
+                                color = Color.Gray,
+                            )
                         }
-                        Switch(checked = applyFilter, onCheckedChange = { applyFilter = it }, colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = MaterialTheme.colorScheme.primary))
+                        Switch(
+                            checked = applyFilter,
+                            onCheckedChange = { applyFilter = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.Black,
+                                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                            ),
+                        )
                     }
                 }
-                Box(modifier = Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(alpha = 0.2f)).padding(8.dp)) {
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.Black.copy(alpha = 0.2f))
+                        .padding(8.dp),
+                ) {
                     if (sortedDevices.isEmpty()) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(text = stringResource(R.string.no_devices_found), color = Color.Gray, fontSize = 14.sp) }
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = if (isScanning) "Scanning nearby BLE devices…" else stringResource(R.string.no_devices_found),
+                                color = Color.Gray,
+                                fontSize = 14.sp,
+                            )
+                        }
                     } else {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(sortedDevices, key = { it.address }) { scanned ->
-                                Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onDeviceSelected(scanned.address) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onDeviceSelected(scanned.address) }
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(text = scanned.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color.White)
+                                        Text(
+                                            text = scanned.name,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 14.sp,
+                                            color = Color.White,
+                                        )
                                         Text(text = scanned.address, fontSize = 12.sp, color = Color.Gray)
                                     }
-                                    Text(text = "${scanned.rssi} dBm", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = "${scanned.rssi} dBm",
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
                                 }
                             }
                         }

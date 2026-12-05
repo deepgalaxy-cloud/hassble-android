@@ -48,7 +48,9 @@ class HassSettingsRepository(private val context: Context) {
         private val KEY_ONBOARDING_COMPLETE = booleanPreferencesKey("onboarding_complete")
         private val KEY_SCAN_MODE = stringPreferencesKey("ble_scan_mode")
         private val KEY_KNOWN_DEVICE_IDS = stringPreferencesKey("known_device_ids")
-        private val KEY_AUTO_CONNECT_DISABLED = stringPreferencesKey("auto_connect_disabled")
+        private val KEY_AUTO_CONNECT_DISABLED = stringPreferencesKey("auto_connect_disabled") // legacy mixed list
+        private val KEY_AUTO_CONNECT_CONFIG_DISABLED = stringPreferencesKey("auto_connect_config_disabled")
+        private val KEY_AUTO_CONNECT_OVERRIDES = stringPreferencesKey("auto_connect_overrides")
         private val KEY_ENTITY_FINGERPRINTS = stringPreferencesKey("entity_fingerprints")
         private val KEY_DRAFT_DEVICES = stringPreferencesKey("draft_devices")
         private val KEY_PENDING_HA_REMOVALS = stringPreferencesKey("pending_ha_removals")
@@ -160,40 +162,91 @@ class HassSettingsRepository(private val context: Context) {
         limit.takeIf { it in HassBleDefaults.LOG_BUFFER_LIMIT_OPTIONS } ?: HassBleDefaults.DEFAULT_LOG_BUFFER_LIMIT
 
     val autoConnectDisabled: Flow<Set<String>> = context.dataStore.data.map { prefs ->
-        runCatching {
-            json.decodeFromString(ListSerializer(String.serializer()), prefs[KEY_AUTO_CONNECT_DISABLED] ?: "[]").toSet()
+        val configDisabled = runCatching {
+            json.decodeFromString(
+                ListSerializer(String.serializer()),
+                prefs[KEY_AUTO_CONNECT_CONFIG_DISABLED] ?: "[]",
+            ).toSet()
         }.getOrDefault(emptySet())
+        val userOverrides = prefs[KEY_AUTO_CONNECT_OVERRIDES]?.let { raw ->
+            runCatching {
+                json.decodeFromString(
+                    MapSerializer(String.serializer(), Boolean.serializer()),
+                    raw,
+                )
+            }.getOrNull()
+        } ?: AutoConnectPolicy.migrateLegacyDisabledIds(
+            runCatching {
+                json.decodeFromString(
+                    ListSerializer(String.serializer()),
+                    prefs[KEY_AUTO_CONNECT_DISABLED] ?: "[]",
+                ).toSet()
+            }.getOrDefault(emptySet()),
+        )
+        AutoConnectPolicy.effectiveDisabledIds(configDisabled, userOverrides)
     }
 
     suspend fun setAutoConnectDisabled(deviceId: String, disabled: Boolean) {
         context.dataStore.edit { prefs ->
-            val current = runCatching {
-                json.decodeFromString(ListSerializer(String.serializer()), prefs[KEY_AUTO_CONNECT_DISABLED] ?: "[]").toMutableSet()
-            }.getOrDefault(mutableSetOf())
-            if (disabled) current.add(deviceId) else current.remove(deviceId)
-            prefs[KEY_AUTO_CONNECT_DISABLED] = json.encodeToString(ListSerializer(String.serializer()), current.sorted())
+            val userOverrides = prefs[KEY_AUTO_CONNECT_OVERRIDES]?.let { raw ->
+                runCatching {
+                    json.decodeFromString(
+                        MapSerializer(String.serializer(), Boolean.serializer()),
+                        raw,
+                    ).toMutableMap()
+                }.getOrNull()
+            } ?: AutoConnectPolicy.migrateLegacyDisabledIds(
+                runCatching {
+                    json.decodeFromString(
+                        ListSerializer(String.serializer()),
+                        prefs[KEY_AUTO_CONNECT_DISABLED] ?: "[]",
+                    ).toSet()
+                }.getOrDefault(emptySet()),
+            ).toMutableMap()
+
+            // Store explicit user intent. If no override exists, the device follows YAML.
+            userOverrides[deviceId] = !disabled
+            prefs[KEY_AUTO_CONNECT_OVERRIDES] = json.encodeToString(
+                MapSerializer(String.serializer(), Boolean.serializer()),
+                userOverrides.toSortedMap(),
+            )
+            prefs.remove(KEY_AUTO_CONNECT_DISABLED)
         }
     }
 
     suspend fun initAutoConnectFromConfig(devices: List<DeviceConfig>) {
         context.dataStore.edit { prefs ->
-            val current = runCatching {
-                json.decodeFromString(ListSerializer(String.serializer()), prefs[KEY_AUTO_CONNECT_DISABLED] ?: "[]").toMutableSet()
-            }.getOrDefault(mutableSetOf())
-            // config에서 auto_connect: false인 기기는 강제로 disabled에 추가
-            // config에서 auto_connect: true(기본)인 기기는 기존 사용자 설정 유지
-            devices.filter { it.source == Source.gatt_notify || it.source == Source.obd }
-                .forEach { d ->
-                    val autoConnect = when (d.source) {
-                        Source.gatt_notify -> d.gatt?.autoConnect != false
-                        Source.obd -> d.obd?.autoConnect != false
-                        else -> true
-                    }
-                    if (!autoConnect) {
-                        current.add(d.id)
-                    }
-                }
-            prefs[KEY_AUTO_CONNECT_DISABLED] = json.encodeToString(ListSerializer(String.serializer()), current.sorted())
+            val activeDeviceIds = devices
+                .filter { it.source == Source.gatt_notify || it.source == Source.obd }
+                .map { it.id }
+                .toSet()
+            val configDisabled = AutoConnectPolicy.configDisabledIds(devices)
+            val userOverrides = prefs[KEY_AUTO_CONNECT_OVERRIDES]?.let { raw ->
+                runCatching {
+                    json.decodeFromString(
+                        MapSerializer(String.serializer(), Boolean.serializer()),
+                        raw,
+                    )
+                }.getOrNull()
+            } ?: AutoConnectPolicy.migrateLegacyDisabledIds(
+                runCatching {
+                    json.decodeFromString(
+                        ListSerializer(String.serializer()),
+                        prefs[KEY_AUTO_CONNECT_DISABLED] ?: "[]",
+                    ).toSet()
+                }.getOrDefault(emptySet()),
+            )
+            val prunedOverrides = AutoConnectPolicy.pruneOverrides(activeDeviceIds, userOverrides)
+
+            prefs[KEY_AUTO_CONNECT_CONFIG_DISABLED] = json.encodeToString(
+                ListSerializer(String.serializer()),
+                configDisabled.sorted(),
+            )
+            prefs[KEY_AUTO_CONNECT_OVERRIDES] = json.encodeToString(
+                MapSerializer(String.serializer(), Boolean.serializer()),
+                prunedOverrides.toSortedMap(),
+            )
+            prefs.remove(KEY_AUTO_CONNECT_DISABLED)
         }
     }
 
@@ -552,6 +605,21 @@ class HassSettingsRepository(private val context: Context) {
                     .getOrDefault(mutableListOf())
                 if (set.remove(deviceId)) {
                     prefs[KEY_AUTO_CONNECT_DISABLED] = json.encodeToString(stringList, set.sorted())
+                }
+            }
+            prefs[KEY_AUTO_CONNECT_CONFIG_DISABLED]?.let { raw ->
+                val set = runCatching { json.decodeFromString(stringList, raw).toMutableList() }
+                    .getOrDefault(mutableListOf())
+                if (set.remove(deviceId)) {
+                    prefs[KEY_AUTO_CONNECT_CONFIG_DISABLED] = json.encodeToString(stringList, set.sorted())
+                }
+            }
+            prefs[KEY_AUTO_CONNECT_OVERRIDES]?.let { raw ->
+                val serializer = MapSerializer(String.serializer(), Boolean.serializer())
+                val map = runCatching { json.decodeFromString(serializer, raw).toMutableMap() }
+                    .getOrDefault(mutableMapOf())
+                if (map.remove(deviceId) != null) {
+                    prefs[KEY_AUTO_CONNECT_OVERRIDES] = json.encodeToString(serializer, map.toSortedMap())
                 }
             }
 
