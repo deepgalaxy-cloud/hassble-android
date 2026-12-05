@@ -527,7 +527,6 @@ class BleGatewayService : Service() {
 
     private fun reloadConfig() {
         configJob?.cancel()
-        settingsJob?.cancel()
         _serviceError.value = null
         _usingCachedConfig.value = false
 
@@ -623,6 +622,10 @@ class BleGatewayService : Service() {
                 return@launch
             }
 
+            // Only replace the old settings listener after a valid new config is ready.
+            // If the fetch/local read fails without a cache, the old runtime keeps its
+            // binding and auto-connect settings subscription instead of becoming half-alive.
+            settingsJob?.cancel()
             currentConfig = config
             val defaultEnabled = defaultEnabled(config)
 

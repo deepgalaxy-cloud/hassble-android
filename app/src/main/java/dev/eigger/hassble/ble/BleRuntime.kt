@@ -704,27 +704,34 @@ class BleRuntime(
         ) {
             if (deviceConnectionJobs[resolved.id] === job) {
                 // Use the current device config, never a captured object from an older apply().
-                val latest = devices[resolved.id] ?: return@watchCollector
-                val latestMac = when (latest.source) {
-                    Source.gatt_notify -> latest.gatt?.mac
-                    Source.obd -> latest.obd?.mac
-                    else -> null
-                }
-                val latestAutoConnect = resolved.id !in autoConnectDisabledIds
-                val latestHasSensors = latest.sensors.any { isEnabled(resolved.id, it.key) }
-                if (AutoConnectPolicy.shouldRelaunchConnectionJob(
-                        latest.source,
-                        latestAutoConnect,
-                        latestMac,
-                        latestHasSensors,
-                    )
-                ) {
-                    startDevice(latest)
-                } else {
+                val latest = devices[resolved.id]
+                if (latest == null) {
                     LiveEventLogger.log(
                         LogType.LINK,
-                        "device=${resolved.id}: connection job ended; no automatic retry (autoConnect=$latestAutoConnect, macPresent=${!latestMac.isNullOrBlank()}, enabledSensors=$latestHasSensors)",
+                        "device=${resolved.id}: connection job ended after the device was removed; no retry",
                     )
+                } else {
+                    val latestMac = when (latest.source) {
+                        Source.gatt_notify -> latest.gatt?.mac
+                        Source.obd -> latest.obd?.mac
+                        else -> null
+                    }
+                    val latestAutoConnect = resolved.id !in autoConnectDisabledIds
+                    val latestHasSensors = latest.sensors.any { isEnabled(resolved.id, it.key) }
+                    if (AutoConnectPolicy.shouldRelaunchConnectionJob(
+                            latest.source,
+                            latestAutoConnect,
+                            latestMac,
+                            latestHasSensors,
+                        )
+                    ) {
+                        startDevice(latest)
+                    } else {
+                        LiveEventLogger.log(
+                            LogType.LINK,
+                            "device=${resolved.id}: connection job ended; no automatic retry (autoConnect=$latestAutoConnect, macPresent=${!latestMac.isNullOrBlank()}, enabledSensors=$latestHasSensors)",
+                        )
+                    }
                 }
             }
         }
