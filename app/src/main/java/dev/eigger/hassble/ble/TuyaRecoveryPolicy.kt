@@ -27,6 +27,10 @@ internal object TuyaRecoveryPolicy {
         return nowMs - lastReadingMs >= timeoutMs.coerceAtLeast(1L)
     }
 
+    /** Advertisement scanning is only needed before the first successful GATT/service session. */
+    fun shouldWaitForAdvertisement(hasEstablishedGattSession: Boolean): Boolean =
+        !hasEstablishedGattSession
+
     /**
      * Bounds GATT connect/service discovery, notification setup, DEVICE_INFO/PAIR
      * responses and the DP-report window. A timed-out session is torn down and retried.

@@ -220,6 +220,10 @@ class BleRuntime(
         tuyaRecoveryJobs.remove(d.id)?.cancel()
         val intervalMs = parseDurationMs(tuya.interval, 300_000L).coerceAtLeast(GattPoller.MIN_DELAY_MS)
         val staleTimeoutMs = TuyaRecoveryPolicy.staleTimeoutMs(intervalMs)
+        LiveEventLogger.log(
+            LogType.LINK,
+            "device=${d.id}: Tuya recovery watchdog armed (pollInterval=${intervalMs / 1_000L}s, no-DP threshold=${staleTimeoutMs / 1_000L}s)",
+        )
         lastTuyaReadingMs[d.id] = System.currentTimeMillis()
 
         val job = scope.launch {

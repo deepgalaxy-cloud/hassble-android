@@ -629,8 +629,21 @@ class NordicGattNotifySource(
                 LiveEventLogger.log(LogType.LINK, "device=${device.id}: Tuya BLE $message")
             }
 
+            // Remember a fully established GATT/service session independently of whether
+            // the sensor supplies a DP snapshot. Some Tuya sensors acknowledge STATE_QUERY
+            // but omit DP reports; requiring a DP first would send every retry back to
+            // advertisement scanning and can strand a reachable sensor.
+            var hasEstablishedGattSession = false
+
             suspend fun readOnce(config: dev.eigger.hassble.config.TuyaBleV4Config): Map<Int, Any> {
                 val session = NordicPollLink(device, mac).open()
+                if (!hasEstablishedGattSession) {
+                    hasEstablishedGattSession = true
+                    LiveEventLogger.log(
+                        LogType.LINK,
+                        "device=${device.id}: GATT session established; future retries will connect directly by MAC even if DP reports are missing",
+                    )
+                }
                 try {
                     onLinkStatus(DeviceLinkStatus(device.id, DeviceLinkState.Connected, mac))
                     return tuyaClient.read(
@@ -655,22 +668,19 @@ class NordicGattNotifySource(
                 )
             }
 
-            // Keep the initial advertisement wait, but once this Tuya device has completed
-            // one successful session, reconnect directly by its known MAC. Some battery Tuya
-            // sensors advertise intermittently after a disconnect; requiring a fresh advertisement
-            // can strand an otherwise reachable device in Scanning. This is the same direct GATT
-            // path used by the manual Connection switch.
-            var hasConnectedOnce = false
+            // Wait for an advertisement only until GATT connection and service discovery
+            // have succeeded once. A DP report is not required to establish that the known MAC
+            // is usable; missing DPs must not force the next retry back into advertisement scanning.
             try {
                 while (currentCoroutineContext().isActive) {
                     val cycleStartMs = System.currentTimeMillis()
                     try {
-                        if (!hasConnectedOnce) {
+                        if (TuyaRecoveryPolicy.shouldWaitForAdvertisement(hasEstablishedGattSession)) {
                             waitForDevice()
                         } else {
                             LiveEventLogger.log(
                                 LogType.LINK,
-                                "device=${device.id}: direct GATT reconnect (previous session succeeded; skipping advertisement wait)",
+                                "device=${device.id}: direct GATT reconnect (previous GATT session established; skipping advertisement wait)",
                             )
                         }
                         onLinkStatus(DeviceLinkStatus(device.id, DeviceLinkState.Connecting, mac))
@@ -753,7 +763,6 @@ class NordicGattNotifySource(
                                 tuyaDataPoints = values,
                             ),
                         )
-                        hasConnectedOnce = true
                         onLinkStatus(DeviceLinkStatus(device.id, DeviceLinkState.Idle, mac, System.currentTimeMillis()))
                     } catch (e: CancellationException) {
                         throw e

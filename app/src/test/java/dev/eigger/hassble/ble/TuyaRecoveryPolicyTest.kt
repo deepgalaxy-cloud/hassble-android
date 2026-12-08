@@ -30,6 +30,12 @@ class TuyaRecoveryPolicyTest {
     }
 
     @Test
+    fun `a GATT session enables direct retries even when no DP report arrives`() {
+        assertTrue(TuyaRecoveryPolicy.shouldWaitForAdvertisement(hasEstablishedGattSession = false))
+        assertFalse(TuyaRecoveryPolicy.shouldWaitForAdvertisement(hasEstablishedGattSession = true))
+    }
+
+    @Test
     fun `session timeout includes response report and connection setup budgets`() {
         assertEquals(90_000L, TuyaRecoveryPolicy.sessionTimeoutMs(20_000L, 20_000L))
         assertEquals(60_000L, TuyaRecoveryPolicy.sessionTimeoutMs(5_000L, 5_000L))
