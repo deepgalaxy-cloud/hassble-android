@@ -362,7 +362,7 @@ class TuyaBleV4CodecTest {
         )
 
         assertEquals(62L, values[3])
-        assertEquals(listOf(0x0000, 0x0003, 0x0003, 0x8006), fake.seenCommands)
+        assertEquals(listOf(0x0000, 0x0001, 0x0003, 0x0003, 0x8006), fake.seenCommands)
     }
 
     private class TuyaFakeSession(
