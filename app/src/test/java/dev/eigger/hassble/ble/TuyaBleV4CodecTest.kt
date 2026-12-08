@@ -3,6 +3,7 @@ package dev.eigger.hassble.ble
 import dev.eigger.hassble.config.TuyaBleV4Config
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -14,6 +15,13 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.runBlocking
 
 class TuyaBleV4CodecTest {
+    @Test
+    fun `PAIR is sent only when configured and device is unbound`() {
+        assertTrue(TuyaBleV4Codec.shouldSendPair(configured = true, boundFlag = 0))
+        assertFalse(TuyaBleV4Codec.shouldSendPair(configured = true, boundFlag = 1))
+        assertFalse(TuyaBleV4Codec.shouldSendPair(configured = false, boundFlag = 0))
+    }
+
     @Test
     fun `login key is md5 of first six local key characters`() {
         assertEquals(
@@ -211,7 +219,7 @@ class TuyaBleV4CodecTest {
     }
 
     @Test
-    fun `client performs device info pair and state query then returns DP values`() = runBlocking {
+    fun `client skips PAIR for an already bound device and queries state`() = runBlocking {
         val config = TuyaBleV4Config(
             localKey = "1234567890123456",
             uuid = "abcdefghijklmnop",
@@ -230,12 +238,41 @@ class TuyaBleV4CodecTest {
         )
 
         assertEquals(62L, values[3])
-        assertEquals(listOf(0x0000, 0x0001, 0x0003, 0x8006), fake.seenCommands)
-        assertEquals(listOf(0x41, 0x42, 0x43, 0x44), fake.outgoingFrameHeaders)
+        assertEquals(listOf(0x0000, 0x0003, 0x8006), fake.seenCommands)
+        assertEquals(listOf(0x41, 0x42, 0x43), fake.outgoingFrameHeaders)
         assertArrayEquals(
             byteArrayOf(0, 0, 0, 1, 0, 0, 0, 0),
             fake.dpReportAcknowledgements.single(),
         )
+    }
+
+    @Test
+    fun `client sends PAIR for an unbound device before querying state`() = runBlocking {
+        val config = TuyaBleV4Config(
+            localKey = "1234567890123456",
+            uuid = "abcdefghijklmnop",
+            pair = true,
+        )
+        val sessionRandom = byteArrayOf(10, 11, 12, 13, 14, 15)
+        val loginKey = TuyaBleV4Codec.deriveLoginKey(config.localKey)
+        val sessionKey = TuyaBleV4Codec.deriveSessionKey(config.localKey, sessionRandom)
+        val fake = TuyaFakeSession(
+            loginKey,
+            sessionKey,
+            sessionRandom,
+            boundFlag = 0,
+            pairResult = 0,
+        )
+
+        val values = TuyaBleV4Client().read(
+            session = fake,
+            config = config,
+            responseTimeoutMs = 1_000,
+            reportTimeoutMs = 100,
+        )
+
+        assertEquals(62L, values[3])
+        assertEquals(listOf(0x0000, 0x0001, 0x0003, 0x8006), fake.seenCommands)
     }
 
     @Test
@@ -332,7 +369,7 @@ class TuyaBleV4CodecTest {
         )
 
         assertEquals(62L, values[3])
-        assertEquals(listOf(0x0000, 0x0001, 0x0003, 0x0003, 0x8006), fake.seenCommands)
+        assertEquals(listOf(0x0000, 0x0003, 0x0003, 0x8006), fake.seenCommands)
     }
 
     private class TuyaFakeSession(
@@ -341,6 +378,8 @@ class TuyaBleV4CodecTest {
         private val sessionRandom: ByteArray,
         private val stateQueryReportAfter: Int = 1,
         private val respondToDeviceInfo: Boolean = true,
+        private val boundFlag: Int = 1,
+        private val pairResult: Int = 2,
         private val notificationSetupGate: CompletableDeferred<Unit>? = null,
         private val notificationSetupStarted: CompletableDeferred<Unit>? = null,
     ) : GattPollSession {
@@ -372,13 +411,13 @@ class TuyaBleV4CodecTest {
                     val data = ByteArray(96).apply {
                         this[2] = 4
                         this[3] = 2
-                        this[5] = 1
+                        this[5] = boundFlag.toByte()
                         sessionRandom.copyInto(this, 6)
                     }
                     Quad(frame.command, data, loginKey, TuyaBleV4Codec.SECURITY_LOGIN_KEY)
                 }
                 TuyaBleV4Codec.CMD_PAIR ->
-                    Quad(frame.command, byteArrayOf(2), sessionKey, TuyaBleV4Codec.SECURITY_SESSION_KEY)
+                    Quad(frame.command, byteArrayOf(pairResult.toByte()), sessionKey, TuyaBleV4Codec.SECURITY_SESSION_KEY)
                 TuyaBleV4Codec.CMD_STATE_QUERY -> {
                     val queryCount = seenCommands.count { it == TuyaBleV4Codec.CMD_STATE_QUERY }
                     if (queryCount < stateQueryReportAfter) return

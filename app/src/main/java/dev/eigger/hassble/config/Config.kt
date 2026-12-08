@@ -76,13 +76,13 @@ data class GattConfig(
 @Serializable
 data class TuyaBleV4Config(
     @SerialName("local_key") val localKey: String,
-    /** 16-character Tuya device UUID used in PAIR. Required when pair=true. */
+    /** 16-character Tuya device UUID used when an unbound device needs PAIR. */
     val uuid: String? = null,
     /** Optional Tuya virtual device ID (up to 22 ASCII bytes); not needed for an already-bound device. */
     @SerialName("device_id") val deviceId: String? = null,
     /** Tuya Cloud device ID used only to retrieve rotated credentials after a BLE auth failure. */
     @SerialName("cloud_device_id") val cloudDeviceId: String? = null,
-    /** Send PAIR so an already-bound device can acknowledge the existing bond (result 2). */
+    /** Attempt PAIR for an unbound device; already-bound devices skip PAIR automatically. */
     val pair: Boolean = true,
     /** Preferred ATT payload length negotiated in DEVICE_INFO. Tuya SDK defaults to 20. */
     @SerialName("app_data_length") val appDataLength: Int = 20,
