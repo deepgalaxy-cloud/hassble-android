@@ -251,6 +251,7 @@ class TuyaBleV4CodecTest {
         val config = TuyaBleV4Config(
             localKey = "1234567890123456",
             uuid = "abcdefghijklmnop",
+            deviceId = "1234567890ABCDEF",
             pair = true,
         )
         val sessionRandom = byteArrayOf(10, 11, 12, 13, 14, 15)
