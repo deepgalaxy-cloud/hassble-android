@@ -3,7 +3,6 @@ package dev.eigger.hassble.ble
 import dev.eigger.hassble.config.TuyaBleV4Config
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -15,13 +14,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.runBlocking
 
 class TuyaBleV4CodecTest {
-    @Test
-    fun `PAIR is sent only when configured and device is unbound`() {
-        assertTrue(TuyaBleV4Codec.shouldSendPair(configured = true, boundFlag = 0))
-        assertFalse(TuyaBleV4Codec.shouldSendPair(configured = true, boundFlag = 1))
-        assertFalse(TuyaBleV4Codec.shouldSendPair(configured = false, boundFlag = 0))
-    }
-
     @Test
     fun `login key is md5 of first six local key characters`() {
         assertEquals(
@@ -219,7 +211,7 @@ class TuyaBleV4CodecTest {
     }
 
     @Test
-    fun `client skips PAIR for an already bound device and queries state`() = runBlocking {
+    fun `client sends PAIR for an already bound device before querying state`() = runBlocking {
         val config = TuyaBleV4Config(
             localKey = "1234567890123456",
             uuid = "abcdefghijklmnop",
@@ -238,8 +230,8 @@ class TuyaBleV4CodecTest {
         )
 
         assertEquals(62L, values[3])
-        assertEquals(listOf(0x0000, 0x0003, 0x8006), fake.seenCommands)
-        assertEquals(listOf(0x41, 0x42, 0x43), fake.outgoingFrameHeaders)
+        assertEquals(listOf(0x0000, 0x0001, 0x0003, 0x8006), fake.seenCommands)
+        assertEquals(listOf(0x41, 0x42, 0x43, 0x44), fake.outgoingFrameHeaders)
         assertArrayEquals(
             byteArrayOf(0, 0, 0, 1, 0, 0, 0, 0),
             fake.dpReportAcknowledgements.single(),

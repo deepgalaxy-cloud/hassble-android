@@ -82,7 +82,7 @@ data class TuyaBleV4Config(
     @SerialName("device_id") val deviceId: String? = null,
     /** Tuya Cloud device ID used only to retrieve rotated credentials after a BLE auth failure. */
     @SerialName("cloud_device_id") val cloudDeviceId: String? = null,
-    /** Attempt PAIR for an unbound device; already-bound devices skip PAIR automatically. */
+    /** Send PAIR on each authenticated session; already-bound devices reply with status 2. */
     val pair: Boolean = true,
     /** Preferred ATT payload length negotiated in DEVICE_INFO. Tuya SDK defaults to 20. */
     @SerialName("app_data_length") val appDataLength: Int = 20,

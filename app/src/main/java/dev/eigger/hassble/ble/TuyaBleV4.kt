@@ -46,8 +46,6 @@ object TuyaBleV4Codec {
     const val CMD_PAIR = 0x0001
     const val CMD_STATE_QUERY = 0x0003
 
-    /** PAIR is only needed when DEVICE_INFO says the peripheral is not already bound. */
-    fun shouldSendPair(configured: Boolean, boundFlag: Int): Boolean = configured && boundFlag == 0
     const val CMD_DP_REPORT_V3 = 0x8001
     const val CMD_DP_REPORT_TIME_V3 = 0x8003
     const val CMD_DP_REPORT_SIGNED_V3 = 0x8004
@@ -663,7 +661,9 @@ class TuyaBleV4Client(
             }
             val deviceRandom = info.data.copyOfRange(6, 12)
             sessionKey = TuyaBleV4Codec.deriveSessionKey(config.localKey, deviceRandom)
-            log("Tuya DEVICE_INFO ok: protocol=" + protocolVersion + " bound=" + boundFlag)
+            val deviceFlags = info.data[4].toInt() and 0xFF
+            log("Tuya DEVICE_INFO ok: protocol=" + protocolVersion + " bound=" + boundFlag +
+                " flags=0x" + deviceFlags.toString(16).padStart(2, '0'))
 
             // Tuya BLE 4.x DEVICE_INFO includes version triplets for the BLE module
             // and (when present) the external MCU. Keep this diagnostic read-only:
@@ -686,7 +686,9 @@ class TuyaBleV4Client(
                 )
             }
 
-            if (TuyaBleV4Codec.shouldSendPair(config.pair, boundFlag)) {
+            // Tuya's device-side SDK expects PAIR on every authenticated session, even when bound.
+            // A bound device responds with result=2 and transitions to BONDING_CONN.
+            if (config.pair) {
                 val pairPayload = TuyaBleV4Codec.buildPairPayload(config)
                 val pairSequence = send(
                     command = TuyaBleV4Codec.CMD_PAIR,
@@ -699,8 +701,6 @@ class TuyaBleV4Client(
                     ?: throw IllegalStateException("Tuya PAIR response has no result byte")
                 require(result == 0 || result == 2) { "Tuya PAIR rejected with result " + result }
                 log(if (result == 2) "Tuya PAIR: device already bound" else "Tuya PAIR accepted")
-            } else if (config.pair && boundFlag != 0) {
-                log("Tuya PAIR skipped: DEVICE_INFO reports device already bound")
             }
 
             val queryKey = requireNotNull(sessionKey)
