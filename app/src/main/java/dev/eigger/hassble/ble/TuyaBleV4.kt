@@ -663,6 +663,7 @@ class TuyaBleV4Client(
             log("Tuya DEVICE_INFO ok: protocol=" + protocolVersion + " bound=" + boundFlag)
 
             if (config.pair) {
+                log("Tuya PAIR request: sending configured handshake; DEVICE_INFO bound=" + boundFlag)
                 val pairPayload = TuyaBleV4Codec.buildPairPayload(config)
                 val pairSequence = send(
                     command = TuyaBleV4Codec.CMD_PAIR,
