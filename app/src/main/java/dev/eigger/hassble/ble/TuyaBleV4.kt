@@ -541,11 +541,24 @@ class TuyaBleV4Client(
             } else {
                 TuyaBleV4Codec.parseLegacyDpReport(frame.command, frame.data)
             }
+            val rawPayloadHex = frame.data.joinToString("") {
+                "%02X".format(it.toInt() and 0xFF)
+            }
+            log(
+                "Tuya DP report raw command=0x" + frame.command.toString(16) +
+                    " bytes=" + frame.data.size + " hex=" + rawPayloadHex,
+            )
             if (parsed.isNotEmpty()) {
                 datapoints.putAll(parsed)
                 gotFirstReport = true
                 log("Tuya DP report command=0x" + frame.command.toString(16) +
                     " ids=" + parsed.keys.sorted().joinToString(","))
+                parsed.toSortedMap().forEach { (id, point) ->
+                    log(
+                        "Tuya DP decoded id=" + id + " type=" + point.type +
+                            " value=" + point.value,
+                    )
+                }
             } else {
                 log("Tuya DP report command=0x" + frame.command.toString(16) + " contained no datapoints")
             }
