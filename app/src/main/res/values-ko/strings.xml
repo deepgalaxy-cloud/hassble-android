@@ -21,6 +21,7 @@
     <string name="long_lived_token">장기 액세스 토큰</string>
     <string name="devices_adapters_list">기기 및 어댑터 리스트</string>
     <string name="config_load_error">설정을 로드할 수 없습니다:\n%1$s</string>
+    <string name="config_local_loading">암호화된 로컬 config.yaml 읽는 중…</string>
     <string name="no_devices_configured">사용 가능한 기기 프로필이 없습니다. 불러온 설정과 기기 제외 항목을 확인하세요.</string>
     <string name="fill_all_fields_toast">HA 정보 및 설정 URL을 모두 입력해 주세요.</string>
     <string name="stop_gateway">게이트웨이 정지</string>
