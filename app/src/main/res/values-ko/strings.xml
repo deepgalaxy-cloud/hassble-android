@@ -234,8 +234,8 @@
     <string name="config_export_mode_local">로컬만</string>
     <string name="config_export_saved_to_downloads">다운로드에 저장됨: %1$s</string>
     <string name="config_export_save_failed">YAML 저장 실패: %1$s</string>
-    <string name="config_draft_devices_summary">로컬 기기 %1$d개 추가됨 — Git에 저장하려면 YAML보내기</string>
-    <string name="config_draft_banner">로컬 기기 %1$d개가 Git에 아직 저장되지 않았습니다.</string>
+    <string name="config_draft_devices_summary">로컬 기기 %1$d개 추가됨 — 백업하려면 YAML 내보내기</string>
+    <string name="config_draft_banner">로컬 기기 %1$d개 — 백업 또는 복원을 위해 YAML을 내보내세요.</string>
     <string name="config_draft_export_btn">YAML 보내기</string>
     <string name="config_draft_device_badge">로컬</string>
     <string name="config_device_id_label">기기 ID</string>

@@ -271,7 +271,7 @@ class HaWsClientTest {
     }
 
     @Test
-    fun `HaWsClient default http client shares connectionPool and dispatcher with ConfigLoader`() {
+    fun `HaWsClient default http client shares connectionPool and dispatcher with HassHttpClient`() {
         val client = HaWsClient(
             baseUrl = "http://127.0.0.1:8123",
             token = "dummy_token",
@@ -285,12 +285,12 @@ class HaWsClientTest {
 
         // Shares thread pool and connection pool
         assertTrue(
-            "ConnectionPool should be shared with ConfigLoader.sharedHttpClient",
-            clientHttp.connectionPool === dev.eigger.hassble.config.ConfigLoader.sharedHttpClient.connectionPool,
+            "ConnectionPool should be shared with HassHttpClient.sharedHttpClient",
+            clientHttp.connectionPool === dev.eigger.hassble.net.HassHttpClient.sharedHttpClient.connectionPool,
         )
         assertTrue(
-            "Dispatcher should be shared with ConfigLoader.sharedHttpClient",
-            clientHttp.dispatcher === dev.eigger.hassble.config.ConfigLoader.sharedHttpClient.dispatcher,
+            "Dispatcher should be shared with HassHttpClient.sharedHttpClient",
+            clientHttp.dispatcher === dev.eigger.hassble.net.HassHttpClient.sharedHttpClient.dispatcher,
         )
         assertEquals(30_000, clientHttp.pingIntervalMillis)
     }
