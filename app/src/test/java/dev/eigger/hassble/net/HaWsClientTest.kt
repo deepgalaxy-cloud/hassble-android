@@ -285,12 +285,12 @@ class HaWsClientTest {
 
         // Shares thread pool and connection pool
         assertTrue(
-            "ConnectionPool should be shared with HassHttpClient.sharedHttpClient",
-            clientHttp.connectionPool === dev.eigger.hassble.net.HassHttpClient.sharedHttpClient.connectionPool,
+            "ConnectionPool should be shared with HassHttpClient.shared",
+            clientHttp.connectionPool === dev.eigger.hassble.net.HassHttpClient.shared.connectionPool,
         )
         assertTrue(
-            "Dispatcher should be shared with HassHttpClient.sharedHttpClient",
-            clientHttp.dispatcher === dev.eigger.hassble.net.HassHttpClient.sharedHttpClient.dispatcher,
+            "Dispatcher should be shared with HassHttpClient.shared",
+            clientHttp.dispatcher === dev.eigger.hassble.net.HassHttpClient.shared.dispatcher,
         )
         assertEquals(30_000, clientHttp.pingIntervalMillis)
     }
