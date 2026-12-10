@@ -29,5 +29,11 @@ class ConfigTemplates(private val templates: List<ConfigTemplate>) {
         fun fromAssets(context: android.content.Context): ConfigTemplates =
             fromYaml(context.assets.open("templates.yaml").bufferedReader().readText())
 
+        /** Git 템플릿이 우선, id가 없는 내장 템플릿만 보충 */
+        fun merge(primary: ConfigTemplates, fallback: ConfigTemplates): ConfigTemplates {
+            val ids = primary.templates.map { it.id }.toSet()
+            val merged = primary.templates + fallback.templates.filter { it.id !in ids }
+            return ConfigTemplates(merged)
+        }
     }
 }

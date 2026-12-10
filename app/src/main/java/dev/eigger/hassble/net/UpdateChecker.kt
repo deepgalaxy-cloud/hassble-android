@@ -1,7 +1,6 @@
 package dev.eigger.hassble.net
 
 import dev.eigger.hassble.BuildConfig
-import dev.eigger.hassble.config.ConfigLoader
 import dev.eigger.hassble.config.HassBleDefaults
 import dev.eigger.hassble.config.HassSettingsRepository
 import kotlinx.coroutines.Dispatchers
@@ -20,7 +19,11 @@ object UpdateChecker {
     /** 마지막 조회로부터 이 시간이 지나야 다시 물어본다. */
     const val CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
 
-    private val client: OkHttpClient = ConfigLoader.sharedHttpClient
+    // App-release notification is separate from BLE config; keep its own client.
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
 
     data class Release(val version: String, val pageUrl: String)
 

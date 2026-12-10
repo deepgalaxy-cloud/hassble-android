@@ -32,9 +32,6 @@ class HassSettingsRepository(private val context: Context) {
         private val KEY_HA_REFRESH_TOKEN = stringPreferencesKey("ha_refresh_token")
         private val KEY_HA_AUTH_STATE = stringPreferencesKey("ha_auth_state")
         private val KEY_HA_TOKEN_LAST_REFRESHED = longPreferencesKey("ha_token_last_refreshed")
-        private val KEY_GIT_URL = stringPreferencesKey("git_url")
-        private val KEY_GIT_TOKEN = stringPreferencesKey("git_token")
-        private val KEY_LOCAL_CONFIG_ENABLED = booleanPreferencesKey("local_config_enabled")
         private val KEY_TUYA_CLOUD_BASE_URL = stringPreferencesKey("tuya_cloud_base_url")
         private val KEY_TUYA_CLOUD_ACCESS_ID = stringPreferencesKey("tuya_cloud_access_id")
         private val KEY_TUYA_CLOUD_ACCESS_SECRET = stringPreferencesKey("tuya_cloud_access_secret")
@@ -90,18 +87,6 @@ class HassSettingsRepository(private val context: Context) {
 
     val haTokenLastRefreshed: Flow<Long> = context.dataStore.data.map { prefs ->
         prefs[KEY_HA_TOKEN_LAST_REFRESHED] ?: 0L
-    }
-
-    val gitUrl: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_GIT_URL].orEmpty().ifBlank { HassBleDefaults.GIT_CONFIG_URL }
-    }
-
-    val gitToken: Flow<String?> = context.dataStore.data.map { prefs ->
-        prefs[KEY_GIT_TOKEN]?.let { CredentialCipher.decrypt(it, KEY_GIT_TOKEN.name) }
-    }
-
-    val localConfigEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[KEY_LOCAL_CONFIG_ENABLED] ?: false
     }
 
     val tuyaCloudSettings: Flow<TuyaCloudSettings> = context.dataStore.data.map { prefs ->
@@ -376,23 +361,6 @@ class HassSettingsRepository(private val context: Context) {
         }
     }
 
-    suspend fun saveGitSettings(url: String, token: String?) {
-        context.dataStore.edit { prefs ->
-            prefs[KEY_GIT_URL] = url
-            if (token != null) {
-                prefs[KEY_GIT_TOKEN] = CredentialCipher.encrypt(token, KEY_GIT_TOKEN.name)
-            } else {
-                prefs.remove(KEY_GIT_TOKEN)
-            }
-        }
-    }
-
-    suspend fun saveLocalConfigEnabled(enabled: Boolean) {
-        context.dataStore.edit { prefs ->
-            prefs[KEY_LOCAL_CONFIG_ENABLED] = enabled
-        }
-    }
-
     suspend fun saveTuyaCloudSettings(settings: TuyaCloudSettings) {
         context.dataStore.edit { prefs ->
             prefs[KEY_TUYA_CLOUD_BASE_URL] = settings.baseUrl.trim().trimEnd('/')
@@ -531,12 +499,12 @@ class HassSettingsRepository(private val context: Context) {
         }.getOrDefault(emptySet())
     }
 
-    suspend fun pruneExcludedDeviceIds(remoteConfigDeviceIds: Set<String>) {
+    suspend fun pruneExcludedDeviceIds(configDeviceIds: Set<String>) {
         context.dataStore.edit { prefs ->
             val current = runCatching {
                 json.decodeFromString(ListSerializer(String.serializer()), prefs[KEY_EXCLUDED_DEVICES] ?: "[]").toMutableSet()
             }.getOrDefault(mutableSetOf())
-            val pruned = current.filter { it in remoteConfigDeviceIds }.toSet()
+            val pruned = current.filter { it in configDeviceIds }.toSet()
             if (pruned.isEmpty()) {
                 prefs.remove(KEY_EXCLUDED_DEVICES)
             } else {

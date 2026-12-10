@@ -5,6 +5,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.datastore.core.DataMigration
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
@@ -103,19 +104,27 @@ internal object CredentialCipher {
  * DataStore runs this migration before exposing its preferences to repository consumers.
  */
 internal class CredentialEncryptionMigration : DataMigration<Preferences> {
+    // Remove settings for the retired remote config provider. The encrypted local config
+    // file is independent and is deliberately not modified by this preference migration.
+    private val legacyRemoteConfigKeys: List<Preferences.Key<*>> = listOf(
+        stringPreferencesKey("git_url"),
+        stringPreferencesKey("git_token"),
+        booleanPreferencesKey("local_config_enabled"),
+    )
+
     private val credentialKeys = listOf(
         stringPreferencesKey("ha_token"),
         stringPreferencesKey("ha_refresh_token"),
-        stringPreferencesKey("git_token"),
         stringPreferencesKey("tuya_cloud_access_id"),
         stringPreferencesKey("tuya_cloud_access_secret"),
     )
 
     override suspend fun shouldMigrate(currentData: Preferences): Boolean =
-        credentialKeys.any { key ->
-            val value = currentData[key]
-            !value.isNullOrEmpty() && !CredentialCipher.isEncrypted(value)
-        }
+        legacyRemoteConfigKeys.any { currentData.contains(it) } ||
+            credentialKeys.any { key ->
+                val value = currentData[key]
+                !value.isNullOrEmpty() && !CredentialCipher.isEncrypted(value)
+            }
 
     override suspend fun migrate(currentData: Preferences): Preferences {
         val updated = currentData.toMutablePreferences()
@@ -126,6 +135,7 @@ internal class CredentialEncryptionMigration : DataMigration<Preferences> {
                 updated[key] = CredentialCipher.encrypt(value, key.name)
             }
         }
+        legacyRemoteConfigKeys.forEach { updated.remove(it) }
 
         return updated
     }
