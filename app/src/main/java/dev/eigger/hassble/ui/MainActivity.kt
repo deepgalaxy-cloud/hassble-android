@@ -628,7 +628,6 @@ private fun HomeScreen() {
                     connState = connState,
                     connectionIssue = connectionIssue,
                     localConfigAvailable = loadedConfig != null,
-                    hasDraftDevices = draftDevices.isNotEmpty(),
                     enabledSensorCount = effectiveEnabledSensors.size,
                     onGoToSensorsTab = { selectedTab = 1 },
                     urlInput = urlInput,
@@ -1030,17 +1029,15 @@ private fun computeGatewayReadiness(
     tokenInput: String,
     haRefreshToken: String,
     localConfigAvailable: Boolean,
-    hasDraftDevices: Boolean,
     enabledSensorCount: Int,
 ): GatewayReadiness {
     val blocking = buildList {
         if (!isHaUrlReady(urlInput)) add(GatewayReadinessItem.HaUrl)
         if (tokenInput.isBlank() && haRefreshToken.isBlank()) add(GatewayReadinessItem.HaAuth)
-        if (!localConfigAvailable && !hasDraftDevices) add(GatewayReadinessItem.LocalConfig)
+        if (!localConfigAvailable) add(GatewayReadinessItem.LocalConfig)
     }
     val advisory = buildList {
         if (enabledSensorCount == 0) add(GatewayReadinessItem.EnabledSensors)
-        if (!localConfigAvailable && hasDraftDevices) add(GatewayReadinessItem.LocalConfig)
     }
     return GatewayReadiness(blocking, advisory)
 }
@@ -1119,7 +1116,6 @@ private fun GatewayTabContent(
     connState: ConnectionState,
     connectionIssue: ConnectionIssue,
     localConfigAvailable: Boolean,
-    hasDraftDevices: Boolean,
     enabledSensorCount: Int,
     onGoToSensorsTab: () -> Unit,
     urlInput: String,
@@ -1409,7 +1405,6 @@ private fun GatewayTabContent(
             tokenInput = tokenInput,
             haRefreshToken = haRefreshToken,
             localConfigAvailable = localConfigAvailable,
-            hasDraftDevices = hasDraftDevices,
             enabledSensorCount = enabledSensorCount,
         )
         if (settingsLoaded && !isRunning && readiness.hasAnyMissing) {
