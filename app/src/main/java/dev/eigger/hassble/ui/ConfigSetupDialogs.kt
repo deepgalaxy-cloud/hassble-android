@@ -346,7 +346,6 @@ fun AddObdDeviceDialog(
 fun ExportYamlDialog(
     mergedConfig: GatewayConfig?,
     draftDevices: List<DeviceConfig>,
-    gitRepoInput: String = "",
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -411,45 +410,6 @@ fun ExportYamlDialog(
                         onClick = { exportLocalOnly = true },
                         modifier = Modifier.weight(1f),
                     )
-                }
-            }
-
-            if (localCount > 0 && gitRepoInput.isNotBlank()) {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                    ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.config_export_next_step_git),
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            modifier = Modifier.weight(1f),
-                        )
-                        HassLinkButton(
-                            text = stringResource(R.string.config_export_open_repo),
-                            onClick = {
-                                val repoPath = gitRepoInput.trim()
-                                    .removePrefix("https://github.com/")
-                                    .removePrefix("github.com/")
-                                    .trim('/')
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/$repoPath")),
-                                )
-                            },
-                        )
-                    }
                 }
             }
 

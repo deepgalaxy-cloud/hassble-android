@@ -54,7 +54,7 @@ fun OnboardingDialog(onDismiss: () -> Unit) {
                     },
                 )
                 OnboardingStep(number = 2, text = stringResource(R.string.onboarding_step_token))
-                OnboardingStep(number = 3, text = stringResource(R.string.onboarding_step_git))
+                OnboardingStep(number = 3, text = stringResource(R.string.onboarding_step_local_config))
                 OnboardingStep(number = 4, text = stringResource(R.string.onboarding_step_sensors))
                 Spacer(modifier = Modifier.height(8.dp))
                 HassPrimaryButton(

@@ -953,7 +953,6 @@ private fun HomeScreen() {
         ExportYamlDialog(
             mergedConfig = effectiveConfig,
             draftDevices = draftDevices,
-            gitRepoInput = gitRepoInput,
             onDismiss = { showExportDialog = false },
         )
     }
@@ -3841,6 +3840,20 @@ private fun readSelectedYaml(context: Context, uri: Uri, maxBytes: Int): String 
         }
         return String(output.toByteArray(), Charsets.UTF_8).removePrefix("\uFEFF")
     }
+}
+
+private fun formatLastRefreshed(context: Context, timestamp: Long): String {
+    if (timestamp <= 0L) return context.getString(R.string.time_no_record)
+    val diffMs = System.currentTimeMillis() - timestamp
+    if (diffMs < 0) return context.getString(R.string.time_just_now)
+    val diffSec = diffMs / 1000
+    if (diffSec < 60) return context.getString(R.string.time_just_now)
+    val diffMin = diffSec / 60
+    if (diffMin < 60) return context.getString(R.string.time_minutes_ago, diffMin.toInt())
+    val diffHour = diffMin / 60
+    if (diffHour < 24) return context.getString(R.string.time_hours_ago, diffHour.toInt())
+    val sdf = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+    return sdf.format(java.util.Date(timestamp))
 }
 
 private fun validateHaUrl(context: Context, url: String): String? {
