@@ -176,6 +176,11 @@ object ConfigValidator {
         val issues = mutableListOf<ValidationIssue>()
         val isText = { s: SensorConfig -> s.platform == "text_sensor" }
         val isEvent = { s: SensorConfig -> s.platform == "event" }
+        val matchesFd50ServiceData = device.source == Source.advertisement &&
+            device.match?.serviceDataUuid?.let { uuid ->
+                uuid.equals("FD50", ignoreCase = true) ||
+                    uuid.equals(TUYA_BLE_V4_SERVICE_UUID, ignoreCase = true)
+            } == true
 
         issues += validateGatt(device)
 
@@ -183,6 +188,24 @@ object ConfigValidator {
         for (s in device.sensors) {
             val id = device.id
             val key = s.key
+
+            // FD50 can carry multiple packet formats under the same service-data UUID.
+            // min_length is only a lower bound, so a 12-byte frame would also be decoded
+            // using offsets intended for the 9-byte HHCCJCY10 measurement frame.
+            if (matchesFd50ServiceData &&
+                s.sourceField == SourceField.service_data &&
+                s.minLength != null &&
+                s.length == null
+            ) {
+                issues += ValidationIssue(
+                    ValidationLevel.WARNING,
+                    id,
+                    key,
+                    "FD50 service data may contain multiple frame lengths; min_length=" + s.minLength +
+                        " accepts longer frames too. Set length: 9 to decode only the observed 9-byte measurement frame.",
+                    sensorPath(id, key, "length"),
+                )
+            }
 
             val effStateClass = s.effectiveStateClass()
 

@@ -127,24 +127,3 @@ object ScanWatchdogPolicy {
         return null
     }
 }
-
-
-/**
- * GATT-only Tuya BLE sensors can depend on timely advertisement/scan-response activity
- * around their authenticated GATT polling cycle. The old GATT-only LOW_POWER scan used
- * a much smaller scan window than a foreground scanner such as nRF Connect.
- *
- * Keep ordinary GATT/OBD discovery power-efficient, but use a high-duty scan when a
- * Tuya BLE V4 sensor is active so the phone does not silently starve its advertisements.
- */
-object TuyaGattScanModePolicy {
-    fun resolve(
-        hasActiveTuyaGattDevice: Boolean,
-        hasAdvertisementProfiles: Boolean,
-        requestedMode: BleScanModeOption,
-    ): BleScanModeOption = when {
-        hasActiveTuyaGattDevice -> BleScanModeOption.LOW_LATENCY
-        !hasAdvertisementProfiles -> BleScanModeOption.LOW_POWER
-        else -> requestedMode
-    }
-}
