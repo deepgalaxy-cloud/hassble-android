@@ -94,6 +94,9 @@ class NordicAdvertisementScanner(
     private val serviceDataCache = java.util.concurrent.ConcurrentHashMap<String, Map<android.os.ParcelUuid, no.nordicsemi.android.kotlin.ble.core.data.util.DataByteArray>>()
     private val serviceUuidsCache = java.util.concurrent.ConcurrentHashMap<String, List<android.os.ParcelUuid>>()
     private val cacheTimestamps = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    // ADV_IND and SCAN_RSP are separate Android scan results. Keep merged caches for matching,
+    // but only decode a source payload once per newly received advertisement generation.
+    private val payloadFreshness = AdvertisementPayloadFreshness()
 
     // scan()이 waitMacs(OBD/GATT 재연결 대기 MAC)에서 본 광고의 주소. 구독자가 없으면 버려지므로
     // scanForMac() 구독 이후의 광고만 전달된다. tryEmit은 suspend하지 않아 스캔 콜백을 막지 않는다.
@@ -281,15 +284,29 @@ class NordicAdvertisementScanner(
         
                             // Update caches with new data if available
                             var cacheUpdated = false
-                            scanRecord?.manufacturerSpecificData?.let {
-                                if (it.size() > 0) {
-                                    manufacturerDataCache[deviceAddress] = it
+                            scanRecord?.manufacturerSpecificData?.let { packetData ->
+                                if (packetData.size() > 0) {
+                                    manufacturerDataCache[deviceAddress] = packetData
+                                    for (i in 0 until packetData.size()) {
+                                        payloadFreshness.record(
+                                            deviceAddress,
+                                            SourceField.manufacturer_data,
+                                            packetData.keyAt(i).toString(),
+                                        )
+                                    }
                                     cacheUpdated = true
                                 }
                             }
-                            scanRecord?.serviceData?.let {
-                                if (it.isNotEmpty()) {
-                                    serviceDataCache[deviceAddress] = it
+                            scanRecord?.serviceData?.let { packetData ->
+                                if (packetData.isNotEmpty()) {
+                                    serviceDataCache[deviceAddress] = packetData
+                                    packetData.keys.forEach { parcelUuid ->
+                                        payloadFreshness.record(
+                                            deviceAddress,
+                                            SourceField.service_data,
+                                            parcelUuid.uuid.toString(),
+                                        )
+                                    }
                                     cacheUpdated = true
                                 }
                             }
@@ -314,7 +331,9 @@ class NordicAdvertisementScanner(
                             // 그냥 버린다. 그런데 이 hex 포맷팅 자체가 스캔 결과마다(주행 중엔 초당
                             // 수십 건) 도는 비용이라, 로그를 쓸 게 아니면 애초에 만들지 않는다.
                             if (LiveEventLogger.includeAdvLogs) {
-                                val mfrHex = manufacturerData?.let {
+                                val packetManufacturerData = scanRecord?.manufacturerSpecificData
+                                val packetServiceData = scanRecord?.serviceData.orEmpty()
+                                val mfrHex = packetManufacturerData?.let {
                                     val list = mutableListOf<String>()
                                     for (i in 0 until it.size()) {
                                         val id = it.keyAt(i)
@@ -323,7 +342,7 @@ class NordicAdvertisementScanner(
                                     }
                                     list.joinToString(", ")
                                 }
-                                val svcHex = serviceData.entries.joinToString(", ") { (key, value) ->
+                                val svcHex = packetServiceData.entries.joinToString(", ") { (key, value) ->
                                     "${getShortUuid(key.uuid)}: ${value.value.joinToString("") { String.format("%02X", it) }}"
                                 }
                                 val logMsg = buildString {
@@ -336,10 +355,12 @@ class NordicAdvertisementScanner(
                                 LiveEventLogger.log(LogType.ADV, logMsg)
                             }
         
-                            if ((manufacturerData != null && manufacturerData.size() > 0) || serviceData.isNotEmpty()) {
-                                val mfrIds = (0 until (manufacturerData?.size() ?: 0)).map { manufacturerData!!.keyAt(it) }
-                                val svcUuids = serviceData.keys.map { getShortUuid(it.uuid) }
-                                Log.d(TAG, "ADV addr=$deviceAddress name='$deviceName' mfr=$mfrIds svc=$svcUuids")
+                            val packetManufacturerData = scanRecord?.manufacturerSpecificData
+                            val packetServiceData = scanRecord?.serviceData.orEmpty()
+                            if ((packetManufacturerData != null && packetManufacturerData.size() > 0) || packetServiceData.isNotEmpty()) {
+                                val mfrIds = (0 until (packetManufacturerData?.size() ?: 0)).map { packetManufacturerData!!.keyAt(it) }
+                                val svcUuids = packetServiceData.keys.map { getShortUuid(it.uuid) }
+                                Log.d(TAG, "ADV report addr=$deviceAddress name='$deviceName' mfr=$mfrIds svc=$svcUuids")
                             }
         
                             for (d in devices) {
@@ -368,13 +389,43 @@ class NordicAdvertisementScanner(
                                     continue
                                 }
         
-                                val manufacturerHex = resolveManufacturerHex(manufacturerData, match.manufacturerId)
-                                val serviceDataHex = match.serviceDataUuid?.let { uuid ->
+                                val manufacturerEntry = resolveManufacturerPayload(manufacturerData, match.manufacturerId)
+                                val manufacturerIdentity = manufacturerEntry?.first?.toString()
+                                val manufacturerGeneration = manufacturerIdentity?.let { identity ->
+                                    payloadFreshness.pending(
+                                        d.id,
+                                        deviceAddress,
+                                        SourceField.manufacturer_data,
+                                        identity,
+                                    )
+                                }
+                                val manufacturerHex = if (manufacturerGeneration != null) {
+                                    manufacturerEntry?.second?.let { bytesToHex(it) }
+                                } else {
+                                    null
+                                }
+
+                                val serviceDataEntry = match.serviceDataUuid?.let { uuid ->
                                     val target = uuid.uppercase()
                                     serviceData.entries.firstOrNull { (key, _) ->
                                         key.uuid.toString().uppercase().contains(target)
-                                    }?.value?.value?.let { AdvertisementMatcher.bytesToHex(it) }
+                                    }
                                 }
+                                val serviceDataIdentity = serviceDataEntry?.key?.uuid?.toString()
+                                val serviceDataGeneration = serviceDataIdentity?.let { identity ->
+                                    payloadFreshness.pending(
+                                        d.id,
+                                        deviceAddress,
+                                        SourceField.service_data,
+                                        identity,
+                                    )
+                                }
+                                val serviceDataHex = if (serviceDataGeneration != null) {
+                                    serviceDataEntry?.value?.value?.let { bytesToHex(it) }
+                                } else {
+                                    null
+                                }
+
                                 val fullScanHex = rawBytes?.value?.let { bytesToHex(it) }
                                 val primaryField = d.sensors.firstOrNull()?.sourceField ?: SourceField.raw
                                 val primaryHex = when (primaryField) {
@@ -382,17 +433,22 @@ class NordicAdvertisementScanner(
                                     SourceField.manufacturer_data -> manufacturerHex
                                     SourceField.raw -> fullScanHex
                                 }
+
+                                // A SCAN_RSP may match using cached ADV_IND data. Still emit it for
+                                // presence tracking, but leave already-consumed sensor payloads null.
                                 if (primaryHex.isNullOrBlank()) {
-                                    Log.d(TAG, "  MATCHED ${d.id} addr=$deviceAddress but $primaryField is null (mfr=$manufacturerHex)")
-                                    continue
+                                    Log.d(TAG, "MATCHED ${d.id} addr=$deviceAddress: no new $primaryField payload; presence only")
+                                } else {
+                                    Log.d(TAG, "MATCHED ${d.id} addr=$deviceAddress freshMfr=${manufacturerHex?.take(16)} freshSvc=${serviceDataHex?.take(16)}")
                                 }
-                                Log.d(TAG, "MATCHED ${d.id} addr=$deviceAddress mfr=${manufacturerHex?.take(16)} svc=${serviceDataHex?.take(16)}")
-        
+
                                 emitDownstream(
                                     RawReading(
                                         deviceId = d.id,
                                         source = "advertisement",
-                                        rawHex = primaryHex,
+                                        // Keep rawHex empty when the first configured field is not fresh;
+                                        // field-specific sensors must not fall back to another field's bytes.
+                                        rawHex = primaryHex ?: "",
                                         macAddress = deviceAddress,
                                         deviceName = deviceName.takeIf { it.isNotBlank() },
                                         manufacturerHex = manufacturerHex,
@@ -401,6 +457,25 @@ class NordicAdvertisementScanner(
                                         isConnectable = isConnectable,
                                     ),
                                 )
+
+                                if (manufacturerGeneration != null && manufacturerIdentity != null) {
+                                    payloadFreshness.markDelivered(
+                                        d.id,
+                                        deviceAddress,
+                                        SourceField.manufacturer_data,
+                                        manufacturerIdentity,
+                                        manufacturerGeneration,
+                                    )
+                                }
+                                if (serviceDataGeneration != null && serviceDataIdentity != null) {
+                                    payloadFreshness.markDelivered(
+                                        d.id,
+                                        deviceAddress,
+                                        SourceField.service_data,
+                                        serviceDataIdentity,
+                                        serviceDataGeneration,
+                                    )
+                                }
                             }
                         }
                     } finally {
@@ -560,6 +635,7 @@ class NordicAdvertisementScanner(
                 serviceDataCache.remove(addr)
                 serviceUuidsCache.remove(addr)
                 cacheTimestamps.remove(addr)
+                payloadFreshness.clearAddress(addr)
             }
             LiveEventLogger.logRes(LogType.LINK, R.string.log_ble_cache_expired, expiredAddresses.size)
         }
@@ -568,23 +644,27 @@ class NordicAdvertisementScanner(
     private fun bytesToHex(bytes: ByteArray): String =
         bytes.joinToString("") { String.format("%02X", it) }
 
-    private fun resolveManufacturerHex(
+    private fun resolveManufacturerPayload(
         manufacturerData: android.util.SparseArray<no.nordicsemi.android.kotlin.ble.core.data.util.DataByteArray>?,
         preferredId: Int?,
-    ): String? {
+    ): Pair<Int, ByteArray>? {
         preferredId?.let { id ->
             manufacturerData?.get(id)?.value
                 ?.takeIf { it.isNotEmpty() }
-                ?.let { return bytesToHex(it) }
+                ?.let { return id to it }
         }
         if (manufacturerData == null || manufacturerData.size() == 0) return null
+        var bestId = -1
         var best: ByteArray? = null
         for (i in 0 until manufacturerData.size()) {
             val payload = manufacturerData.valueAt(i)?.value ?: continue
             if (payload.isEmpty()) continue
-            if (best == null || payload.size > best.size) best = payload
+            if (best == null || payload.size > best.size) {
+                bestId = manufacturerData.keyAt(i)
+                best = payload
+            }
         }
-        return best?.let { bytesToHex(it) }
+        return best?.let { bestId to it }
     }
 }
 

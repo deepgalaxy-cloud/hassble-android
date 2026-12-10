@@ -1058,8 +1058,8 @@ class BleRuntime(
         val hex = when (field) {
             SourceField.manufacturer_data -> r.manufacturerHex
             SourceField.service_data -> r.serviceDataHex
-            SourceField.raw -> r.fullScanHex
-        } ?: r.rawHex
+            SourceField.raw -> r.fullScanHex ?: r.rawHex
+        } ?: return null
         return Decoder.hexToBytes(hex)
     }
 
