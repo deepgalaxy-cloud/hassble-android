@@ -2,6 +2,9 @@ name: Private APK
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - "build/hassble-private-2026-12-10"
 
 permissions:
   contents: read
