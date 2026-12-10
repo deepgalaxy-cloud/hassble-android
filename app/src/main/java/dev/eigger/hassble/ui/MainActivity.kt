@@ -613,7 +613,7 @@ private fun HomeScreen() {
                     color = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                    text = stringResource(R.string.config_loading_banner),
+                    text = stringResource(R.string.config_local_loading),
                     fontSize = 12.sp,
                     color = Color.Gray,
                 )

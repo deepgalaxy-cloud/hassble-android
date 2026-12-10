@@ -51,7 +51,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.eigger.hassble.R
 import dev.eigger.hassble.config.BleScanModeOption
-import dev.eigger.hassble.config.ConfigLoader
+import dev.eigger.hassble.config.ConfigParser
+import dev.eigger.hassble.config.EncryptedLocalConfigStore
 import dev.eigger.hassble.config.HassSettingsRepository
 import dev.eigger.hassble.config.ObdPresetStore
 import dev.eigger.hassble.config.Source
@@ -59,7 +60,6 @@ import dev.eigger.hassble.service.TaskerCommand
 import dev.eigger.hassble.service.TaskerPlugin
 import dev.eigger.hassble.service.TaskerSetting
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -149,7 +149,7 @@ class TaskerEditActivity : ComponentActivity() {
         var devices by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
 
         LaunchedEffect(Unit) {
-            devices = withContext(Dispatchers.IO) { loadPollableDevices(repository) }
+            devices = withContext(Dispatchers.IO) { loadPollableDevices() }
         }
 
         Column(
@@ -256,17 +256,15 @@ class TaskerEditActivity : ComponentActivity() {
         }
     }
 
-    /** 저장된 설정 URL의 캐시된 config에서 GATT/OBD 기기만 (id, name)으로 뽑는다. 없으면 빈 목록. */
-    private suspend fun loadPollableDevices(repository: HassSettingsRepository): List<Pair<String, String>> =
+    /** Read GATT/OBD device choices from the encrypted local config.yaml. */
+    private suspend fun loadPollableDevices(): List<Pair<String, String>> =
         runCatching {
-            val gitUrl = repository.gitUrl.first()
-            if (gitUrl.isBlank()) return@runCatching emptyList()
+            val store = EncryptedLocalConfigStore(File(filesDir, "config/local_config.enc"))
+            val yaml = store.readText() ?: return@runCatching emptyList()
             val presets = ObdPresetStore.fromYaml(assets.open("obd_presets.yaml").bufferedReader().readText())
-            val loader = ConfigLoader(File(filesDir, "config_cache"), presets)
-            loader.loadCache(gitUrl)?.devices
-                ?.filter { it.source != Source.advertisement }
-                ?.map { it.id to it.name }
-                .orEmpty()
+            ConfigParser(presets).parseYaml(yaml).devices
+                .filter { it.source != Source.advertisement }
+                .map { it.id to it.name }
         }.getOrDefault(emptyList())
 }
 
