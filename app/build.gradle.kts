@@ -45,6 +45,13 @@ android {
                 "proguard-rules.pro",
             )
         }
+        create("private") {
+            initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
+            signingConfig = signingConfigs.getByName("debug")
+            isDebuggable = false
+            isMinifyEnabled = false
+        }
     }
     applicationVariants.all {
         val variant = this
