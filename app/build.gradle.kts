@@ -13,8 +13,8 @@ android {
         applicationId = "dev.eigger.hassble"
         minSdk = 26
         targetSdk = 35
-        versionCode = 95
-        versionName = "1.8.13"
+        versionCode = 96
+        versionName = "1.8.14"
     }
 
     signingConfigs {
