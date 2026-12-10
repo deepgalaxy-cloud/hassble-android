@@ -20,15 +20,8 @@ internal suspend fun startGatewayFromSavedSettings(context: Context, repository:
     val url = repository.haUrl.first()
     val token = repository.haToken.first()
     val refreshToken = repository.haRefreshToken.first()
-    val gitUrl = repository.gitUrl.first()
-    val gitToken = repository.gitToken.first()
-    val useLocalConfig = repository.localConfigEnabled.first()
-    val hasConfigSource = if (useLocalConfig) {
-        EncryptedLocalConfigStore(File(context.filesDir, "config/local_config.enc")).exists()
-    } else {
-        gitUrl.isNotBlank()
-    }
-    if (url.isBlank() || token.isBlank() || !hasConfigSource) return SavedStartOutcome.SettingsIncomplete
-    val error = BleGatewayService.start(context, url, token, refreshToken, gitUrl, gitToken)
+    val hasLocalConfig = EncryptedLocalConfigStore(File(context.filesDir, "config/local_config.enc")).exists()
+    if (url.isBlank() || token.isBlank() || !hasLocalConfig) return SavedStartOutcome.SettingsIncomplete
+    val error = BleGatewayService.start(context, url, token, refreshToken)
     return if (error == null) SavedStartOutcome.Started else SavedStartOutcome.Failed(error)
 }

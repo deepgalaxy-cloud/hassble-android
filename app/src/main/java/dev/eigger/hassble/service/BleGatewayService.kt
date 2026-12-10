@@ -27,8 +27,8 @@ import dev.eigger.hassble.ble.DeviceLinkStatus
 import dev.eigger.hassble.ble.haRemoveModeForDevice
 import dev.eigger.hassble.ble.DiscoveredAdvInstance
 import dev.eigger.hassble.ble.SensorLastValue
-import dev.eigger.hassble.config.ConfigLoader
 import dev.eigger.hassble.config.ConfigMerger
+import dev.eigger.hassble.config.ConfigParser
 import dev.eigger.hassble.config.ConfigValidator
 import dev.eigger.hassble.config.EncryptedLocalConfigStore
 import dev.eigger.hassble.config.GatewayConfig
@@ -98,8 +98,6 @@ class BleGatewayService : Service() {
     private var heartbeatJob: Job? = null
     private var settingsJob: Job? = null
     private var pollStopJob: Job? = null
-    private var currentGitUrl: String = ""
-    private var currentGitToken: String? = null
     private var currentConfig: GatewayConfig? = null
     @Volatile private var pendingEntityCleanupDeviceIds: Set<String> = emptySet()
     private val pipelineStarting = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -261,10 +259,6 @@ class BleGatewayService : Service() {
         }
 
         if (intent.action == ACTION_RELOAD_CONFIG) {
-            intent.getStringExtra(EXTRA_GIT_URL)?.let { currentGitUrl = it }
-            if (intent.hasExtra(EXTRA_GIT_TOKEN)) {
-                currentGitToken = intent.getStringExtra(EXTRA_GIT_TOKEN)
-            }
             // sticky 재시작 직후처럼 WS가 아직 없는 상태로 들어온 reload는 저장된 설정으로
             // 파이프라인부터 세운다. reload만 돌리면 WS 없이 runtime을 만들려다 실패한다.
             if (ws == null) restoreFromSavedSettings(startId) else reloadConfig()
@@ -325,8 +319,6 @@ class BleGatewayService : Service() {
         val haUrl = intent.getStringExtra(EXTRA_HA_URL) ?: return START_NOT_STICKY
         val token = intent.getStringExtra(EXTRA_TOKEN) ?: return START_NOT_STICKY
         val refreshToken = intent.getStringExtra(EXTRA_REFRESH_TOKEN)
-        currentGitUrl = intent.getStringExtra(EXTRA_GIT_URL) ?: return START_NOT_STICKY
-        currentGitToken = intent.getStringExtra(EXTRA_GIT_TOKEN)
 
         startPipeline(haUrl, token, refreshToken)
         return START_STICKY
@@ -409,11 +401,6 @@ class BleGatewayService : Service() {
                 LiveEventLogger.logRes(LogType.LINK, R.string.log_service_sticky_restart_no_settings)
                 stopSelf(startId)
                 return@launch
-            }
-            // reload intent가 실어 온 git 설정이 있으면 그쪽이 더 최신이다(UI의 미저장 입력 포함).
-            if (currentGitUrl.isBlank()) {
-                currentGitUrl = repository.gitUrl.first()
-                currentGitToken = repository.gitToken.first()
             }
             startPipeline(haUrl, token, repository.haRefreshToken.first().ifBlank { null })
         }
@@ -528,38 +515,19 @@ class BleGatewayService : Service() {
     private fun reloadConfig() {
         configJob?.cancel()
         _serviceError.value = null
-        _usingCachedConfig.value = false
 
         configJob = scope.launch {
             val presets = ObdPresetStore.fromYaml(
                 assets.open("obd_presets.yaml").bufferedReader().readText(),
             )
-            val loader = ConfigLoader(File(filesDir, "config_cache"), presets)
+            val parser = ConfigParser(presets)
             val repository = HassSettingsRepository(applicationContext)
-            val useLocalConfig = repository.localConfigEnabled.first()
             val localStore = EncryptedLocalConfigStore(File(filesDir, "config/local_config.enc"))
-            if (useLocalConfig) {
-                loader.clearCache()
-                LiveEventLogger.log(
-                    LogType.LINK,
-                    "Using encrypted local config.yaml; GitHub configuration fetch is disabled",
-                )
-            }
-            val cachedConfig = if (useLocalConfig) {
-                null
-            } else {
-                runCatching { loader.loadCache(currentGitUrl) }.getOrNull()
-            }
-            // Local mode never contacts GitHub and never silently falls back to a remote cache.
-            // A missing or damaged local file is reported instead of using stale remote content.
-            val fetch = if (useLocalConfig) {
-                runCatching {
-                    val yaml = localStore.readText()
-                        ?: error("No local config.yaml has been imported")
-                    loader.parseYaml(yaml)
-                }
-            } else {
-                loader.load(currentGitUrl, currentGitToken)
+            LiveEventLogger.log(LogType.LINK, "Loading encrypted local config.yaml")
+            val fetch = runCatching {
+                val yaml = localStore.readText()
+                    ?: error("No local config.yaml has been imported")
+                parser.parseYaml(yaml)
             }
             val draftDevices = repository.loadDraftDevices()
             val baseConfig = if (fetch.isSuccess) {
@@ -568,20 +536,8 @@ class BleGatewayService : Service() {
                 val reason = fetch.exceptionOrNull()?.localizedMessage
                     ?: fetch.exceptionOrNull()?.javaClass?.simpleName
                     ?: "unknown error"
-                if (!useLocalConfig) {
-                    _usingCachedConfig.value = cachedConfig != null
-                    LiveEventLogger.log(
-                        LogType.LINK,
-                        if (cachedConfig != null) {
-                            "GitHub config fetch failed ($reason); using the encrypted cached config"
-                        } else {
-                            "[Error] GitHub config fetch failed ($reason); no cached config is available"
-                        },
-                    )
-                } else {
-                    LiveEventLogger.log(LogType.LINK, "[Error] Local config load failed ($reason)")
-                }
-                cachedConfig
+                LiveEventLogger.log(LogType.LINK, "[Error] Local config load failed ($reason)")
+                null
             }
             // Only a successfully parsed configuration source may prune exclusion history.
             if (fetch.isSuccess && baseConfig != null) {
@@ -593,7 +549,6 @@ class BleGatewayService : Service() {
                 baseConfig != null && draftDevices.isNotEmpty() ->
                     ConfigMerger.merge(baseConfig, draftDevices)
                 baseConfig != null -> baseConfig
-                !useLocalConfig && draftDevices.isNotEmpty() -> GatewayConfig(devices = draftDevices)
                 else -> null
             }
             val config = configBeforeExclusions?.let { cfg ->
@@ -622,9 +577,8 @@ class BleGatewayService : Service() {
                 return@launch
             }
 
-            // Only replace the old settings listener after a valid new config is ready.
-            // If the fetch/local read fails without a cache, the old runtime keeps its
-            // binding and auto-connect settings subscription instead of becoming half-alive.
+            // Only replace the old settings listener after a valid local config is ready.
+            // A missing or damaged local file leaves the previous runtime untouched.
             settingsJob?.cancel()
             currentConfig = config
             val defaultEnabled = defaultEnabled(config)
@@ -844,7 +798,6 @@ class BleGatewayService : Service() {
         _deviceLinkStatuses.value = emptyList()
         _advertisingDeviceIds.value = emptySet()
         _serviceError.value = null
-        _usingCachedConfig.value = false
         scope.cancel()
         synchronized(this) {
             pulseLock?.let { if (it.isHeld) it.release() }
@@ -962,8 +915,6 @@ class BleGatewayService : Service() {
         const val EXTRA_HA_URL = "ha_url"
         const val EXTRA_TOKEN = "token"
         const val EXTRA_REFRESH_TOKEN = "refresh_token"
-        const val EXTRA_GIT_URL = "git_url"
-        const val EXTRA_GIT_TOKEN = "git_token"
         private const val EXTRA_DEVICE_ID = "device_id"
         private const val ACTION_RELOAD_CONFIG = "dev.eigger.hassble.RELOAD_CONFIG"
         private const val ACTION_REMOVE_DEVICE = "dev.eigger.hassble.REMOVE_DEVICE"
@@ -1008,18 +959,13 @@ class BleGatewayService : Service() {
         private val _serviceError = MutableStateFlow<String?>(null)
         val serviceError: StateFlow<String?> = _serviceError.asStateFlow()
 
-        private val _usingCachedConfig = MutableStateFlow(false)
-        val usingCachedConfig: StateFlow<Boolean> = _usingCachedConfig.asStateFlow()
-
         /** 시작 요청. 성공이면 null, 백그라운드 시작이 막히는 등 실패하면(Android 12+) 그 예외를 돌려준다. */
-        fun start(context: Context, haUrl: String, token: String, refreshToken: String?, gitUrl: String, gitToken: String?): Throwable? {
+        fun start(context: Context, haUrl: String, token: String, refreshToken: String?): Throwable? {
             return runCatching {
                 val i = Intent(context, BleGatewayService::class.java)
                     .putExtra(EXTRA_HA_URL, haUrl)
                     .putExtra(EXTRA_TOKEN, token)
                     .putExtra(EXTRA_REFRESH_TOKEN, refreshToken)
-                    .putExtra(EXTRA_GIT_URL, gitUrl)
-                    .putExtra(EXTRA_GIT_TOKEN, gitToken)
                 context.startForegroundService(i)
                 Unit
             }.onFailure { e ->
@@ -1038,12 +984,10 @@ class BleGatewayService : Service() {
             }
         }
 
-        fun reloadConfig(context: Context, gitUrl: String? = null, gitToken: String? = null) {
+        fun reloadConfig(context: Context) {
             runCatching {
                 val i = Intent(context, BleGatewayService::class.java)
                     .setAction(ACTION_RELOAD_CONFIG)
-                gitUrl?.let { i.putExtra(EXTRA_GIT_URL, it) }
-                i.putExtra(EXTRA_GIT_TOKEN, gitToken)
                 context.startService(i)
             }.onFailure { e ->
                 Log.e(TAG, "Failed to reloadConfig", e)
