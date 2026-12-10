@@ -42,8 +42,8 @@ It **does not use MQTT**, relying solely on the existing Home Assistant URL + ac
 ### App UI (three tabs)
 | Tab | Purpose |
 |-----|---------|
-| **Gateway** | HA URL, OAuth or long-lived token, start/stop gateway, battery & scan settings. Shows a **readiness banner** when HA/Git/sensors are not ready. |
-| **Sensors** | Git repo (`owner/repo` + branch), device list, sensor toggles, bind/connect. **Import template**, **Add OBD**, **Add BLE** (wizard), **Export YAML**. |
+| **Gateway** | HA URL, OAuth or long-lived token, start/stop gateway, battery & scan settings. Shows a **readiness banner** when HA/local YAML/sensors are not ready. |
+| **Sensors** | Encrypted local YAML, device list, sensor toggles, bind/connect. **Import bundled template**, **Add OBD**, **Add BLE** (wizard), **Export YAML**. |
 | **Logs** | Live event log (LINK/TX/RX/NOTIF/ADV), filter, copy, save/share. Tap MAC to filter or jump to Sensors tab. |
 
 ### Local configuration workflow
@@ -55,9 +55,9 @@ It **does not use MQTT**, relying solely on the existing Home Assistant URL + ac
 
 ```
 app/                        Android App (Kotlin/Compose)
-app/src/main/assets/        Bundled obd_presets.yaml, templates.yaml (offline fallback)
+app/src/main/assets/        Bundled obd_presets.yaml, templates.yaml (offline only)
 config.example.yaml         Example device config (advertisement)
-templates.example.yaml      Example templates for Git repos
+templates.example.yaml      Example template YAML
 docs/DESIGN.md              Architecture & UX flow
 docs/PROTOCOL.md            App ↔ HA WebSocket Protocol (App perspective)
 docs/CONFIG_SCHEMA.md       Local config.yaml schema and bundled templates

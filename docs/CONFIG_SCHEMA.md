@@ -374,16 +374,10 @@ publish:
 
 > 광고처럼 고빈도 broadcast에서 "값이 의미있게 바뀐 센서만" 전송해 전송량을 크게 줄인다.
 
-## 템플릿 (`templates.yaml`)
+## 내장 템플릿 (`templates.yaml`)
 
-센서 탭 **템플릿 가져오기** 목록은 설정 Git 저장소 **루트**의 `templates.yaml`에서 불러온다.
-운영 설정은 같은 위치의 `config.yaml` (파일명 고정, 앱에서 선택 불가).
-
-- 예: `https://raw.githubusercontent.com/owner/repo/main/config.yaml`
-- 템플릿: `…/main/templates.yaml`
-- 앱 입력: `owner/repo` + 브랜치만 (기본 `main`)
-- 비공개 저장소는 config와 동일한 GitHub Token 사용
-- 네트워크 실패 시 캐시 → 앱 내장 `templates.yaml` 순으로 폴백
+센서 탭 **템플릿 가져오기** 목록은 앱에 포함된 `templates.yaml` 에셋에서 읽는다.
+템플릿은 네트워크 요청 없이 오프라인에서 사용할 수 있으며, 사용자가 만든 기기 프로필은 로컬 `config.yaml`에 포함해 내보낼 수 있다.
 
 스키마:
 
@@ -399,17 +393,16 @@ templates:
 
 ## 앱 로컬 draft & YAML 내보내기
 
-앱에서 **템플릿 가져오기**, **OBD 추가**, **BLE 추가**(마법사)로 만든 기기는 Git에
-자동 커밋되지 않고 **앱 로컬 draft**로 저장된다. 센서 탭에서 **Local** 배지로 표시.
+앱에서 **템플릿 가져오기**, **OBD 추가**, **BLE 추가**(마법사)로 만든 기기는 **앱 로컬 draft**로 저장된다. 센서 탭에서 **Local** 배지로 표시.
 
 | 동작 | 설명 |
 |------|------|
-| draft 추가 | Git `config.yaml`과 **병합**되어 게이트웨이에 즉시 반영 (실행 중 reload) |
+| draft 추가 | 가져온 로컬 `config.yaml`과 **병합**되어 게이트웨이에 즉시 반영 (실행 중 reload) |
 | Export YAML | 미리보기 + 클립보드(우상단 아이콘) + Downloads 저장 + 공유 |
-| 내보내기 모드 | **전체(병합)** — Git config + draft / **로컬만** — draft만 |
-| Git 반영 | Export한 YAML을 repo의 `config.yaml`에 붙여넣고 **수동 커밋** |
+| 내보내기 모드 | **전체(병합)** — 로컬 config + draft / **로컬만** — draft만 |
+| 백업/복원 | Export한 YAML을 백업하고 필요할 때 센서 탭에서 다시 가져오기 |
 
-draft 기기는 앱에서 **Remove from app**으로 삭제 가능. Git에 없는 id만 draft로 취급.
+draft 기기는 앱에서 **Remove from app**으로 삭제 가능. 로컬 config에 없는 id만 draft로 취급.
 
 ## 내장 OBD preset
 `assets/obd_presets.yaml`에 동봉. ESPHome `presets.py`에서 이식.

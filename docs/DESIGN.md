@@ -28,7 +28,7 @@
 ## 1. 왜 이 구조인가 (사용자 우선순위: 편의성 + 통신완화)
 
 - **편의성**: 어려운 파싱 규칙은 로컬 YAML로 가져와 암호화 저장하고, 폰에서 **센서를 골라 적용**. HA 쪽은
-  설치만 하면 끝(설정 없음). 디코더 엔진은 앱에 고정이라 config는 재빌드 없이 git 갱신.
+  설치만 하면 끝(설정 없음). 디코더 엔진은 앱에 고정이라 로컬 YAML을 다시 가져오면 재빌드 없이 설정 갱신.
 - **통신완화**: 폰이 디코딩까지 하므로 **값 기반 필터**(실제 on_change/deadband)로
   "정말 바뀐 센서만" 전송. (raw dedup보다 정확)
 - **정식 엔티티 + 양방향**: HA 컴포넌트가 만들어 unique_id/device/통계/switch·number 지원.
@@ -86,8 +86,8 @@ connect → notify char 구독 → raw 디코딩. write char 있으면 command �
 - **센서 선택 UI**: 로컬 YAML을 읽어 센서 목록을 보여주고 토글 → 켠 것만 HA 생성
 - **게이트웨이 준비 배너**: HA URL·토큰·로컬 YAML 미충족 시 시작 버튼 위 경고(빨강), 활성 센서 0개는 주황 권고
 - **HA OAuth 로그인**: 게이트웨이 탭에서 OAuth 또는 장기 토큰. DataStore 영속, refresh token 자동 갱신
-- **기기 템플릿**: Git `templates.yaml` + 앱 내장 폴백. 센서 탭 **템플릿 가져오기**
-- **로컬 draft + Export YAML**: OBD/BLE/템플릿으로 추가한 기기 → 로컬 저장 → YAML 내보내기 → Git 수동 커밋
+- **기기 템플릿**: 앱에 번들된 `templates.yaml`만 사용. 센서 탭 **템플릿 가져오기**
+- **로컬 draft + Export YAML**: OBD/BLE/템플릿으로 추가한 기기 → 로컬 저장 → YAML 백업 → 필요할 때 다시 가져오기
 - **로그 탭**: LINK/TX/RX/NOTIF/ADV 이벤트, 필터·복사·저장·공유. MAC 탭으로 필터, 길게 눌러 센서 탭 검색
 - **센서 탭 기기 검색**: 이름·ID·MAC·소스로 필터
 - **HA 자동발견**: mDNS(`_home-assistant._tcp`)로 HA URL 자동 검색 (후속)
@@ -103,7 +103,7 @@ connect → notify char 구독 → raw 디코딩. write char 있으면 command �
 ### Step 1: Home Assistant 접속 (게이트웨이 탭)
 1. **HA URL** 입력.
 2. **HA OAuth 로그인** 또는 **장기 액세스 토큰** 입력.
-3. 준비 배너(빨강=시작 불가, 주황=권고)가 없을 때까지 HA·Git·활성 센서 확인.
+3. 준비 배너(빨강=시작 불가, 주황=권고)가 없을 때까지 HA·로컬 YAML·활성 센서 확인.
 
 ### Step 2: 로컬 설정 가져오기 (센서 탭)
 1. 휴대폰에 있는 `config.yaml`을 가져온다. 앱이 유효성을 검사하고 암호화해 저장한다.
@@ -154,7 +154,7 @@ connect → notify char 구독 → raw 디코딩. write char 있으면 command �
 
 ## 7. 기술 스택
 
-- **앱**: Kotlin + Compose, Nordic Kotlin-BLE-Library, OkHttp(WebSocket + git fetch),
+- **앱**: Kotlin + Compose, Nordic Kotlin-BLE-Library, OkHttp(HA auth/REST/WebSocket + separate app-release check),
   kaml(YAML), exp4j(formula), kotlinx-serialization-json(프로토콜), DataStore
 - **컴포넌트**: Python (HA integration), HA websocket_api / config_entries /
   entity platforms. (디코딩/설정 없음 — 의존성 거의 없음)
@@ -164,7 +164,7 @@ connect → notify char 구독 → raw 디코딩. write char 있으면 command �
 ### 완료
 1. 프로토콜 + WS 핸드셰이크, 엔티티 선언/갱신
 2. 광고 / GATT notify / OBD 경로 e2e
-3. 센서 선택 UI, git config 로드, 캐시 폴백
+3. 센서 선택 UI, 암호화된 로컬 config.yaml 로드
 4. OAuth 로그인, DataStore 영속
 5. 템플릿 가져오기 (`templates.yaml`), OBD/BLE 추가, 로컬 draft, Export YAML
 6. 로그 탭, 게이트웨이 준비 배너, 센서·로그 검색
