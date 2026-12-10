@@ -1,24 +1,24 @@
 # 설정 스키마 v1
 
-**앱**이 Git 저장소에서 불러오는 설정 파일(`config.yaml`)의 스펙. 앱이 이 파일을 읽고
+**앱**에 가져와 휴대폰 내부에 암호화해 저장하는 설정 파일(`config.yaml`)의 스펙. 앱이 이 파일을 읽고
 디코딩/필터링하며, 사용자가 켠 센서만 HA에 엔티티로 선언한다(아키텍처:
 [DESIGN.md](DESIGN.md)). 하나의 파일에서 **광고/GATT notify/OBD** 세 경로를 모두
 표현하며, OBD 부분은 ESPHome `ble_elm327`의 preset/formula 모델과 호환된다.
 
 전체 예시는 [../config.example.yaml](../config.example.yaml) 참고.
 
-## 설정 저장소 (Git)
+## 로컬 config.yaml
 
 | 항목 | 값 |
 |------|-----|
-| 앱 입력 (센서 탭) | `owner/repo` + 브랜치 (기본 `main`) |
-| 운영 설정 파일 | repo 루트 **`config.yaml`** (고정, 앱에서 경로 변경 불가) |
-| 템플릿 파일 | repo 루트 **`templates.yaml`** (고정) |
-| raw URL 예 | `https://raw.githubusercontent.com/owner/repo/main/config.yaml` |
-| 비공개 repo | config와 동일한 GitHub Token (센서 탭) |
-| HA URL/토큰 | **게이트웨이 탭** — git에 올리지 않음 |
+| 가져오기 | 센서 탭에서 휴대폰의 `config.yaml` 선택 |
+| 저장 위치 | 앱 내부 `files/config/local_config.enc` — 암호화 저장 |
+| 읽기 | 앱 시작/게이트웨이 시작/설정 다시 읽기 시 로컬 암호화 파일만 사용 |
+| 원격 설정 | 없음. GitHub URL, 저장소, 토큰, 다운로드 캐시를 사용하지 않음 |
+| 템플릿 | 앱에 포함된 `templates.yaml` 에셋만 사용 |
+| HA URL/토큰 | **게이트웨이 탭** — 로컬 설정 파일과 분리 |
 
-fetch 실패 시 **캐시된 config** 사용. 템플릿은 캐시 → 앱 내장 `templates.yaml` 순으로 폴백.
+로컬 파일이 없거나 읽기/파싱에 실패하면 오류를 표시하고 원격 또는 캐시 설정으로 대체하지 않는다.
 
 ## 최상위
 ```yaml
@@ -30,8 +30,7 @@ defaults:                           # 기기/센서가 생략 시 상속
 devices: [ ... ]                    # 아래 참조
 ```
 
-> HA 접속(URL/토큰)은 **게이트웨이 탭**, Git 저장소는 **센서 탭**에서 입력한다.
-> 자격증명을 git에 올리지 않기 위함. HA 컴포넌트는 설치만 하면 되고 별도 설정이 없다.
+HA 접속(URL/토큰)은 **게이트웨이 탭**에서 입력한다. HA 컴포넌트는 설치만 하면 되고 별도 설정이 없다.
 
 ## device 공통
 

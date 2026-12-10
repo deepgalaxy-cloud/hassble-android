@@ -8,7 +8,7 @@
 
 ```
 ┌─ Android 앱 (두뇌) ─────────────────────┐        ┌─ HA 컴포넌트 ws_bridge (범용 브릿지) ┐
-│  Git repo에서 config.yaml + templates 로드 │        │                                      │
+│  로컬 암호화 config.yaml + 내장 templates │        │                                      │
 │  BLE: 광고scan / GATT notify / OBD 폴링  │        │  entity 선언 받으면 → 엔티티 생성    │
 │  raw → 디코딩(offset/formula/map)        │  WS    │  state 받으면 → 엔티티 갱신          │
 │  사용자가 켠 센서만 (선택 UI)            │ ◀────▶ │  switch/number → command 의도를 앱에 │
@@ -27,7 +27,7 @@
 
 ## 1. 왜 이 구조인가 (사용자 우선순위: 편의성 + 통신완화)
 
-- **편의성**: 어려운 파싱 규칙은 git YAML, 폰이 불러와 **센서를 골라 적용**. HA 쪽은
+- **편의성**: 어려운 파싱 규칙은 로컬 YAML로 가져와 암호화 저장하고, 폰에서 **센서를 골라 적용**. HA 쪽은
   설치만 하면 끝(설정 없음). 디코더 엔진은 앱에 고정이라 config는 재빌드 없이 git 갱신.
 - **통신완화**: 폰이 디코딩까지 하므로 **값 기반 필터**(실제 on_change/deadband)로
   "정말 바뀐 센서만" 전송. (raw dedup보다 정확)
@@ -35,7 +35,7 @@
 
 ## 2. 역할 분담
 
-| | git 스키마 | **Android 앱** | **HA 컴포넌트(브릿지)** |
+| | 로컬 YAML | **Android 앱** | **HA 컴포넌트(브릿지)** |
 |---|---|---|---|
 | 파싱 규칙/preset 정의 | 보관 | 불러와 적용 | — |
 | 디코딩 | — | ✅ offset/formula/preset | — |
@@ -65,11 +65,11 @@ connect → notify char 구독 → raw 디코딩. write char 있으면 command �
 - formula: 응답 바이트 `a,b,c,d…` 식 (ESPHome ble_elm327 표기 호환, exp4j)
 - preset: `app/assets/obd_presets.yaml`(앱 동봉)에서 mode/pid/formula/단위 자동
 
-## 5. 설정 (Git, 앱이 로드)
+## 5. 설정 (로컬 암호화 YAML)
 
-- **센서 탭** 입력: `owner/repo` + 브랜치 (기본 `main`). 비공개 repo는 GitHub Token.
-- 앱이 `config.yaml` fetch → YAML 파싱 → OBD preset 펼침 → 센서 목록. 실패 시 캐시 폴백.
-- `templates.yaml`은 템플릿 가져오기용 (캐시 → 앱 내장 폴백).
+- **센서 탭**에서 휴대폰의 `config.yaml`을 가져온다. 가져온 파일은 앱 내부 저장소에 암호화해 보관한다.
+- 게이트웨이와 센서 목록은 이 로컬 암호화 파일만 읽는다. 원격 config fetch와 다운로드 캐시는 없다.
+- `templates.yaml`은 앱 에셋으로 번들되어 오프라인에서만 제공한다.
 - 사용자가 센서를 **토글로 선택** → 켠 것만 엔티티 선언/전송.
 - 스키마: [CONFIG_SCHEMA.md](CONFIG_SCHEMA.md), 예시: [../config.example.yaml](../config.example.yaml), [../templates.example.yaml](../templates.example.yaml)
 
@@ -83,8 +83,8 @@ connect → notify char 구독 → raw 디코딩. write char 있으면 command �
 
 ## 5c. 사용자 편의성
 
-- **센서 선택 UI**: git 설정을 불러와 센서 목록을 보여주고 토글 → 켠 것만 HA 생성
-- **게이트웨이 준비 배너**: HA URL·토큰·Git repo 미충족 시 시작 버튼 위 경고(빨강), 활성 센서 0개는 주황 권고
+- **센서 선택 UI**: 로컬 YAML을 읽어 센서 목록을 보여주고 토글 → 켠 것만 HA 생성
+- **게이트웨이 준비 배너**: HA URL·토큰·로컬 YAML 미충족 시 시작 버튼 위 경고(빨강), 활성 센서 0개는 주황 권고
 - **HA OAuth 로그인**: 게이트웨이 탭에서 OAuth 또는 장기 토큰. DataStore 영속, refresh token 자동 갱신
 - **기기 템플릿**: Git `templates.yaml` + 앱 내장 폴백. 센서 탭 **템플릿 가져오기**
 - **로컬 draft + Export YAML**: OBD/BLE/템플릿으로 추가한 기기 → 로컬 저장 → YAML 내보내기 → Git 수동 커밋
@@ -105,11 +105,11 @@ connect → notify char 구독 → raw 디코딩. write char 있으면 command �
 2. **HA OAuth 로그인** 또는 **장기 액세스 토큰** 입력.
 3. 준비 배너(빨강=시작 불가, 주황=권고)가 없을 때까지 HA·Git·활성 센서 확인.
 
-### Step 2: Git 설정 로드 (센서 탭)
-1. **GitHub repo** (`owner/repo`)와 **브랜치** 입력. (예: `eigger/hassble-config`, `main`)
-2. 앱이 `config.yaml` fetch·파싱. 실패 시 캐시 사용.
+### Step 2: 로컬 설정 가져오기 (센서 탭)
+1. 휴대폰에 있는 `config.yaml`을 가져온다. 앱이 유효성을 검사하고 암호화해 저장한다.
+2. 앱이 저장된 로컬 파일을 파싱하고 OBD preset을 펼친다. 원격 fetch나 캐시 폴백은 없다.
 3. **기기 목록** 표시. 각 기기에서 **센서 토글**.
-4. (선택) 템플릿 가져오기 / OBD 추가 / BLE 추가 → **로컬 draft** 기기.
+4. (선택) 앱에 내장된 템플릿 가져오기 / OBD 추가 / BLE 추가 → **로컬 draft** 기기.
 
 ### Step 3: 게이트웨이 시작 (게이트웨이 탭)
 1. **[게이트웨이 시작]** — Foreground Service, BLE 스캔·연결·폴링.
@@ -126,9 +126,9 @@ connect → notify char 구독 → raw 디코딩. write char 있으면 command �
 2. 물리 기기(MAC) 선택 → DataStore 저장 → 연결 시작.
 3. 하위 **모든 센서·제어** 엔티티 일괄 생성.
 
-### Step 5: 로컬 draft → Git 반영 (선택)
-1. **Export YAML** (전체 병합 또는 로컬만).
-2. repo `config.yaml`에 붙여넣고 커밋.
+### Step 5: 로컬 설정 백업/복원
+1. **Export YAML** (전체 병합 또는 로컬만)으로 파일을 백업한다.
+2. 복원 또는 설정 변경 시 센서 탭에서 해당 YAML 파일을 다시 가져온다.
 3. **Reload Config** 또는 게이트웨이 재시작.
 
 ### Step 6: 디버깅 (로그 탭)
