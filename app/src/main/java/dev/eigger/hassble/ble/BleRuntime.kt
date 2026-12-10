@@ -771,9 +771,28 @@ class BleRuntime(
         val waitMacs = ConnectionWaitMacs.of(config, boundDevices, autoConnectDisabledIds)
         lastWaitMacs = waitMacs
         if (adv.isNotEmpty() || waitMacs.isNotEmpty()) {
-            // 재연결 대기 MAC만 있으면 지연이 중요하지 않다(차가 켜져야 광고가 뜨는 건 분·시간 단위). 주차 내내
-            // 사용자의 실시간 scanMode로 돌면 배터리를 갉아먹으니 LOW_POWER로 돌린다.
-            val mode = if (adv.isEmpty()) BleScanModeOption.LOW_POWER else scanMode
+            val hasActiveTuyaGattDevice = config.devices.any { d ->
+                d.id !in autoConnectDisabledIds &&
+                    d.source == Source.gatt_notify &&
+                    d.gatt?.tuyaBleV4 != null &&
+                    !d.gatt.mac.isNullOrBlank()
+            }
+            // A GATT-only Tuya sensor was previously monitored with LOW_POWER scanning.
+            // That scan duty cycle is much lower than a foreground scanner (e.g. nRF Connect)
+            // and can leave the sensor's advertisement/scan-response path dormant between
+            // GATT polls. Use LOW_LATENCY only for this Tuya-specific case; preserve the
+            // battery-saving LOW_POWER behavior for ordinary GATT/OBD reconnect discovery.
+            val mode = TuyaGattScanModePolicy.resolve(
+                hasActiveTuyaGattDevice = hasActiveTuyaGattDevice,
+                hasAdvertisementProfiles = adv.isNotEmpty(),
+                requestedMode = scanMode,
+            )
+            if (hasActiveTuyaGattDevice) {
+                LiveEventLogger.log(
+                    LogType.LINK,
+                    "Tuya BLE V4 device active: using LOW_LATENCY scan for advertisement/scan-response acquisition",
+                )
+            }
             val job = scanner.scan(adv, mode, unfilteredScan, waitMacs).onEach(::safeOnReading).launchIn(scope)
             scanJob = job
             watchCollector(job, "BLE scan collector", relaunchOnEnd = true) {
