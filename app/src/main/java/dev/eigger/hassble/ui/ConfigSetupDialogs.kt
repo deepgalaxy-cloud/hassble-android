@@ -55,7 +55,6 @@ import androidx.compose.ui.window.DialogProperties
 import dev.eigger.hassble.R
 import dev.eigger.hassble.config.ConfigTemplate
 import dev.eigger.hassble.config.ConfigTemplates
-import dev.eigger.hassble.config.ConfigTemplatesLoader
 import dev.eigger.hassble.config.ConfigYamlWriter
 import dev.eigger.hassble.config.DeviceConfig
 import dev.eigger.hassble.config.GatewayConfig
@@ -174,62 +173,27 @@ private fun FullscreenSetupDialog(
 @Composable
 fun TemplateImportDialog(
     templates: ConfigTemplates,
-    isLoading: Boolean = false,
-    source: ConfigTemplatesLoader.Source = ConfigTemplatesLoader.Source.BUNDLED,
-    templatesUrl: String? = null,
-    onRefresh: () -> Unit = {},
     onDismiss: () -> Unit,
     onImport: (ConfigTemplate) -> Unit,
 ) {
-    val sourceLabel = when (source) {
-        ConfigTemplatesLoader.Source.REMOTE -> stringResource(R.string.config_templates_source_remote)
-        ConfigTemplatesLoader.Source.CACHE -> stringResource(R.string.config_templates_source_cache)
-        ConfigTemplatesLoader.Source.BUNDLED -> stringResource(R.string.config_templates_source_builtin)
-    }
-
     FullscreenSetupDialog(onDismiss = onDismiss) {
         Column(
             modifier = Modifier.fillMaxSize().padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        stringResource(R.string.config_import_template),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
-                        color = Color.White,
-                    )
-                    Text(
-                        sourceLabel,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-
-            templatesUrl?.let {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = it,
-                    fontSize = 10.sp,
-                    color = Color.Gray,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    fontFamily = FontFamily.Monospace,
+                    stringResource(R.string.config_import_template),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    color = Color.White,
+                )
+                Text(
+                    stringResource(R.string.config_templates_source_builtin),
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
-
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -238,30 +202,20 @@ fun TemplateImportDialog(
                     .background(Color.Black.copy(alpha = 0.2f))
                     .padding(8.dp),
             ) {
-                when {
-                    isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                if (templates.all().isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(stringResource(R.string.config_templates_empty), fontSize = 14.sp, color = Color.Gray)
                     }
-                    templates.all().isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            stringResource(R.string.config_templates_empty),
-                            fontSize = 14.sp,
-                            color = Color.Gray,
-                        )
-                    }
-                    else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(templates.all(), key = { it.id }) { template ->
                             Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onImport(template) },
+                                modifier = Modifier.fillMaxWidth().clickable { onImport(template) },
                                 colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.06f)),
                             ) {
                                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(template.name, fontWeight = FontWeight.SemiBold, color = Color.White, fontSize = 15.sp)
-                                    if (template.description.isNotBlank()) {
-                                        Text(template.description, fontSize = 12.sp, color = Color.Gray)
-                                    }
+                                    if (template.description.isNotBlank()) Text(template.description, fontSize = 12.sp, color = Color.Gray)
                                     Text(
                                         text = "${template.device.source} · ${template.device.sensors.size} sensors",
                                         fontSize = 11.sp,
@@ -273,21 +227,7 @@ fun TemplateImportDialog(
                     }
                 }
             }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (templatesUrl != null) {
-                    HassLinkButton(
-                        text = stringResource(R.string.config_templates_refresh),
-                        onClick = onRefresh,
-                        enabled = !isLoading,
-                    )
-                } else {
-                    Box(Modifier)
-                }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 HassCancelButton(onClick = onDismiss)
             }
         }

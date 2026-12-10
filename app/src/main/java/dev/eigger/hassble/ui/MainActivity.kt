@@ -141,11 +141,10 @@ import dev.eigger.hassble.ble.TuyaCloudApiClient
 import dev.eigger.hassble.ble.DiscoveredAdvInstance
 import dev.eigger.hassble.ble.SensorLastValue
 import dev.eigger.hassble.config.AdvertisementInstanceMode
-import dev.eigger.hassble.config.ConfigLoader
 import dev.eigger.hassble.config.EncryptedLocalConfigStore
 import dev.eigger.hassble.config.ConfigTemplates
-import dev.eigger.hassble.config.ConfigTemplatesLoader
 import dev.eigger.hassble.config.ConfigMerger
+import dev.eigger.hassble.config.ConfigParser
 import dev.eigger.hassble.config.ConfigValidator
 import dev.eigger.hassble.config.ControlAction
 import dev.eigger.hassble.config.DeviceConfig
@@ -164,7 +163,6 @@ import dev.eigger.hassble.ble.BluetoothAdapterNameGuard
 import dev.eigger.hassble.ble.haRemoveModeForDevice
 import dev.eigger.hassble.net.ConnectionIssue
 import dev.eigger.hassble.net.ConnectionState
-import dev.eigger.hassble.net.GitHubHelper
 import dev.eigger.hassble.net.HaConnectionTester
 import dev.eigger.hassble.net.UpdateChecker
 import dev.eigger.hassble.service.BleGatewayService
@@ -252,23 +250,14 @@ private fun HomeScreen() {
     val presets = remember {
         ObdPresetStore.fromYaml(context.assets.open("obd_presets.yaml").bufferedReader().readText())
     }
-    val bundledTemplates = remember { ConfigTemplates.fromAssets(context) }
-    val loader = remember { ConfigLoader(File(context.filesDir, "config_cache"), presets) }
+    val configParser = remember { ConfigParser(presets) }
     val localConfigStore = remember { EncryptedLocalConfigStore(File(context.filesDir, "config/local_config.enc")) }
-    val templatesLoader = remember {
-        ConfigTemplatesLoader(File(context.filesDir, "templates_cache"), bundledTemplates, loader)
-    }
-    var configTemplates by remember { mutableStateOf(bundledTemplates) }
-    var templatesSource by remember { mutableStateOf(ConfigTemplatesLoader.Source.BUNDLED) }
-    var isTemplatesLoading by remember { mutableStateOf(false) }
-    var templatesReloadTrigger by remember { mutableStateOf(0) }
+    val configTemplates = remember { ConfigTemplates.fromAssets(context) }
 
     val savedHaUrl by repository.haUrl.collectAsState(initial = "")
     val savedHaToken by repository.haToken.collectAsState(initial = "")
     val savedHaRefreshToken by repository.haRefreshToken.collectAsState(initial = "")
     val haTokenLastRefreshed by repository.haTokenLastRefreshed.collectAsState(initial = 0L)
-    val savedGitUrl by repository.gitUrl.collectAsState(initial = "")
-    val savedGitToken by repository.gitToken.collectAsState(initial = "")
     val savedTuyaCloudSettings by repository.tuyaCloudSettings.collectAsState(initial = TuyaCloudSettings())
     val boundDevices by repository.boundDevices.collectAsState(initial = emptyMap())
     val enabledSensors by repository.enabledSensors.collectAsState(initial = emptySet())
@@ -297,37 +286,15 @@ private fun HomeScreen() {
 
     var urlInput by remember { mutableStateOf("") }
     var tokenInput by remember { mutableStateOf("") }
-    var gitRepoInput by remember { mutableStateOf("") }
-    var gitBranchInput by remember { mutableStateOf(HassBleDefaults.DEFAULT_BRANCH) }
-    var gitTokenInput by remember { mutableStateOf("") }
     var tuyaCloudBaseUrlInput by remember { mutableStateOf("") }
     var tuyaCloudAccessIdInput by remember { mutableStateOf("") }
     var tuyaCloudAccessSecretInput by remember { mutableStateOf("") }
     var settingsLoaded by remember { mutableStateOf(false) }
-    var localConfigEnabled by remember { mutableStateOf<Boolean?>(null) }
-
-    val gitUrlInput = remember(gitRepoInput, gitBranchInput) {
-        if (gitRepoInput.isBlank()) "" else GitHubHelper.buildConfigUrl(gitRepoInput.trim(), gitBranchInput)
-    }
 
     LaunchedEffect(savedHaUrl, savedHaToken) {
         urlInput = savedHaUrl
         tokenInput = savedHaToken
         settingsLoaded = true
-    }
-    LaunchedEffect(savedGitUrl, savedGitToken) {
-        val normalized = loader.normalizeUrl(savedGitUrl)
-        GitHubHelper.parseRepoBranch(normalized)?.let { (repo, branch) ->
-            gitRepoInput = repo
-            gitBranchInput = branch
-        } ?: run {
-            val legacy = savedGitUrl.trim()
-            if (legacy.isNotBlank()) {
-                gitRepoInput = legacy
-                gitBranchInput = HassBleDefaults.DEFAULT_BRANCH
-            }
-        }
-        gitTokenInput = savedGitToken ?: ""
     }
     LaunchedEffect(savedTuyaCloudSettings) {
         tuyaCloudBaseUrlInput = savedTuyaCloudSettings.baseUrl
@@ -361,19 +328,12 @@ private fun HomeScreen() {
             repository.saveHaSettings(correctedUrl, tokenInput)
         }
     }
-    LaunchedEffect(gitUrlInput, gitTokenInput, localConfigEnabled) {
-        delay(1000)
-        if (localConfigEnabled != true && gitRepoInput.isNotBlank()) {
-            repository.saveGitSettings(gitUrlInput, gitTokenInput.ifBlank { null })
-        }
-    }
 
 
     val isRunning by BleGatewayService.isServiceRunning.collectAsState()
     val connState by BleGatewayService.serviceConnectionState.collectAsState()
     val connectionIssue by BleGatewayService.connectionIssue.collectAsState()
     val serviceError by BleGatewayService.serviceError.collectAsState()
-    val usingCachedConfigService by BleGatewayService.usingCachedConfig.collectAsState()
     val deviceLinkStatuses by BleGatewayService.deviceLinkStatuses.collectAsState()
     val excludedDeviceIds by repository.excludedDevices.collectAsState(initial = emptySet())
     val autoConnectDisabledIds by repository.autoConnectDisabled.collectAsState(initial = emptySet())
@@ -404,7 +364,6 @@ private fun HomeScreen() {
     LaunchedEffect(Unit) {
         availableUpdate = UpdateChecker.updateAvailable(UpdateChecker.latestRelease(repository))
     }
-    var usingCachedConfig by remember { mutableStateOf(false) }
     var showOnboarding by remember { mutableStateOf(false) }
     var showTemplateDialog by remember { mutableStateOf(false) }
     var showObdDialog by remember { mutableStateOf(false) }
@@ -412,10 +371,6 @@ private fun HomeScreen() {
     var editingDevice by remember { mutableStateOf<DeviceConfig?>(null) }
     var showExportDialog by remember { mutableStateOf(false) }
     var missingPermCount by remember { mutableStateOf(0) }
-
-    LaunchedEffect(Unit) {
-        localConfigEnabled = repository.localConfigEnabled.first()
-    }
 
     val importLocalConfigLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -425,13 +380,11 @@ private fun HomeScreen() {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val yaml = readSelectedYaml(context, uri, EncryptedLocalConfigStore.MAX_CONFIG_BYTES)
-                    val parsed = loader.parseYaml(yaml)
+                    val parsed = configParser.parseYaml(yaml)
                     val errors = ConfigValidator.validate(parsed).filter { it.level == ValidationLevel.ERROR }
                     check(errors.isEmpty()) {
                         "Configuration validation failed (${errors.size} error(s)); previous config was kept"
                     }
-                    // Clear the old plaintext cache before activating the encrypted local copy.
-                    loader.clearCache()
                     localConfigStore.saveText(yaml)
                     parsed
                 }
@@ -439,11 +392,8 @@ private fun HomeScreen() {
             isConfigLoading = false
             result.fold(
                 onSuccess = { parsed ->
-                    repository.saveLocalConfigEnabled(true)
-                    localConfigEnabled = true
                     loadedConfig = parsed
                     configError = null
-                    usingCachedConfig = false
                     reloadTrigger++
                     Toast.makeText(
                         context,
@@ -470,12 +420,8 @@ private fun HomeScreen() {
         ConfigMerger.effectiveConfig(loadedConfig, draftDevices, excludedDeviceIds)
     }
     val draftDeviceIds = remember(draftDevices, loadedConfig) {
-        val remoteIds = loadedConfig?.devices?.map { it.id }?.toSet() ?: emptySet()
-        draftDevices.map { it.id }.filterNot { it in remoteIds }.toSet()
-    }
-
-    val cacheSavedAtMs = remember(gitUrlInput, usingCachedConfig, localConfigEnabled) {
-        if (localConfigEnabled != true && usingCachedConfig) loader.cacheSavedAt(gitUrlInput) else null
+        val configuredIds = loadedConfig?.devices?.map { it.id }?.toSet() ?: emptySet()
+        draftDevices.map { it.id }.filterNot { it in configuredIds }.toSet()
     }
 
     LaunchedEffect(onboardingComplete) {
@@ -483,60 +429,28 @@ private fun HomeScreen() {
         if (onboardingComplete == false) showOnboarding = true
     }
 
-    LaunchedEffect(gitUrlInput, gitTokenInput, templatesReloadTrigger, localConfigEnabled) {
-        val useLocalConfig = localConfigEnabled ?: return@LaunchedEffect
-        isTemplatesLoading = true
-        val loaded = templatesLoader.load(
-            if (useLocalConfig) "" else gitUrlInput,
-            if (useLocalConfig) null else gitTokenInput.ifBlank { null },
-        )
-        configTemplates = loaded.templates
-        templatesSource = loaded.source
-        isTemplatesLoading = false
-    }
-
-    LaunchedEffect(gitUrlInput, gitTokenInput, reloadTrigger, localConfigEnabled) {
-        val useLocalConfig = localConfigEnabled ?: return@LaunchedEffect
+    LaunchedEffect(reloadTrigger) {
         isConfigLoading = true
         configError = null
-        val res: Result<GatewayConfig> = if (useLocalConfig) {
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    val yaml = localConfigStore.readText()
-                        ?: error("No local config.yaml has been imported")
-                    loader.parseYaml(yaml)
-                }
+        val res: Result<GatewayConfig> = withContext(Dispatchers.IO) {
+            runCatching {
+                val yaml = localConfigStore.readText()
+                    ?: error("No local config.yaml has been imported")
+                configParser.parseYaml(yaml)
             }
-        } else if (gitUrlInput.isBlank()) {
-            Result.failure(IllegalStateException("GitHub configuration URL is empty"))
-        } else {
-            loader.load(gitUrlInput, gitTokenInput.ifBlank { null })
         }
         isConfigLoading = false
         if (res.isSuccess) {
-            loadedConfig = res.getOrNull()
-            usingCachedConfig = false
+            loadedConfig = res.getOrThrow()
         } else {
-            configError = if (useLocalConfig) {
-                res.exceptionOrNull()?.localizedMessage ?: "Could not load encrypted local config.yaml"
-            } else {
-                ConfigErrorMapper.message(context, res.exceptionOrNull())
-            }
-            loadedConfig = if (useLocalConfig) {
-                null
-            } else {
-                runCatching { loader.loadCache(gitUrlInput) }.getOrNull()
-            }
-            usingCachedConfig = !useLocalConfig && loadedConfig != null
-            if (usingCachedConfig) {
-                Toast.makeText(context, context.getString(R.string.config_cache_toast), Toast.LENGTH_LONG).show()
-            }
+            loadedConfig = null
+            configError = ConfigErrorMapper.message(context, res.exceptionOrNull())
         }
     }
 
-    LaunchedEffect(reloadTrigger, isRunning, localConfigEnabled) {
-        if (localConfigEnabled != null && isRunning && reloadTrigger > 0) {
-            BleGatewayService.reloadConfig(context, gitUrlInput, gitTokenInput.ifBlank { null })
+    LaunchedEffect(reloadTrigger, isRunning) {
+        if (isRunning && reloadTrigger > 0) {
+            BleGatewayService.reloadConfig(context)
         }
     }
 
@@ -681,16 +595,6 @@ private fun HomeScreen() {
             StatusBadge(isRunning = isRunning, connState = connState, connectionIssue = connectionIssue)
         }
 
-        val showCacheBanner = usingCachedConfig || usingCachedConfigService
-        if (showCacheBanner) {
-            val cacheText = cacheSavedAtMs?.let {
-                stringResource(R.string.config_cache_banner_with_time, formatLastRefreshed(context, it))
-            } ?: stringResource(R.string.config_cache_banner)
-            InfoBanner(
-                text = cacheText,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-        }
         serviceError?.let { err ->
             WarningBanner(
                 text = stringResource(R.string.service_error_banner, err),
@@ -723,7 +627,7 @@ private fun HomeScreen() {
                     settingsLoaded = settingsLoaded,
                     connState = connState,
                     connectionIssue = connectionIssue,
-                    gitRepoConfigured = localConfigEnabled == true || gitRepoInput.isNotBlank(),
+                    localConfigAvailable = loadedConfig != null,
                     hasDraftDevices = draftDevices.isNotEmpty(),
                     enabledSensorCount = effectiveEnabledSensors.size,
                     onGoToSensorsTab = { selectedTab = 1 },
@@ -831,17 +735,12 @@ private fun HomeScreen() {
                     onStartGateway = {
                         scope.launch {
                             repository.saveHaSettings(urlInput, tokenInput)
-                            if (localConfigEnabled != true) {
-                                repository.saveGitSettings(gitUrlInput, gitTokenInput.ifBlank { null })
-                            }
                             val refreshToken = repository.haRefreshToken.first()
                             BleGatewayService.start(
                                 context,
                                 urlInput,
                                 tokenInput,
                                 refreshToken,
-                                gitUrlInput,
-                                gitTokenInput.ifBlank { null },
                             )
                         }
                     },
@@ -860,27 +759,11 @@ private fun HomeScreen() {
                     sensorLastValues = sensorLastValues,
                     deviceLinkStatuses = deviceLinkStatuses,
                     advertisingDeviceIds = advertisingDeviceIds,
-                    gitRepoInput = gitRepoInput,
-                    gitBranchInput = gitBranchInput,
-                    gitTokenInput = gitTokenInput,
-                    localConfigEnabled = localConfigEnabled == true,
                     onImportLocalConfig = { importLocalConfigLauncher.launch(arrayOf("*/*")) },
-                    onUseGitConfig = {
-                        scope.launch {
-                            repository.saveLocalConfigEnabled(false)
-                            localConfigEnabled = false
-                            reloadTrigger++
-                        }
-                    },
                     deviceSearchText = sensorDeviceSearch,
                     onDeviceSearchChange = { sensorDeviceSearch = it },
                     draftDeviceCount = draftDevices.size,
                     draftDeviceIds = draftDeviceIds,
-                    cacheSavedAtMs = cacheSavedAtMs,
-                    usingCachedConfig = usingCachedConfig,
-                    onGitRepoChange = { gitRepoInput = it },
-                    onGitBranchChange = { gitBranchInput = it },
-                    onGitTokenChange = { gitTokenInput = it },
                     onReloadConfig = { reloadTrigger++ },
                     onImportTemplate = { showTemplateDialog = true },
                     onAddObd = { showObdDialog = true },
@@ -906,7 +789,7 @@ private fun HomeScreen() {
                             // 중단 상태면 deleteDevice가 대기열에 넣은 HA 삭제가 다음 시작 시 처리된다.
                             if (isRunning) {
                                 BleGatewayService.removeDevice(context, deviceId)
-                                BleGatewayService.reloadConfig(context, gitUrlInput, gitTokenInput.ifBlank { null })
+                                BleGatewayService.reloadConfig(context)
                             }
                         }
                     },
@@ -999,11 +882,6 @@ private fun HomeScreen() {
     if (showTemplateDialog) {
         TemplateImportDialog(
             templates = configTemplates,
-            isLoading = isTemplatesLoading,
-            source = templatesSource,
-            templatesUrl = gitRepoInput.takeIf { it.isNotBlank() }
-                ?.let { GitHubHelper.buildTemplatesUrl(it.trim(), gitBranchInput) },
-            onRefresh = { templatesReloadTrigger++ },
             onDismiss = { showTemplateDialog = false },
             onImport = { template ->
                 scope.launch {
@@ -1023,7 +901,7 @@ private fun HomeScreen() {
                             context.getString(R.string.config_imported_toast, unique.name)
                         }
                         Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
-                        if (isRunning) BleGatewayService.reloadConfig(context, gitUrlInput, gitTokenInput.ifBlank { null })
+                        if (isRunning) BleGatewayService.reloadConfig(context)
                     }.onFailure { e ->
                         Toast.makeText(
                             context,
@@ -1058,7 +936,7 @@ private fun HomeScreen() {
                             context.getString(R.string.config_imported_toast, unique.name)
                         }
                         Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
-                        if (isRunning) BleGatewayService.reloadConfig(context, gitUrlInput, gitTokenInput.ifBlank { null })
+                        if (isRunning) BleGatewayService.reloadConfig(context)
                     }.onFailure { e ->
                         Toast.makeText(
                             context,
@@ -1096,7 +974,7 @@ private fun HomeScreen() {
                         context.getString(R.string.config_imported_toast, unique.name)
                     }
                     Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
-                    if (isRunning) BleGatewayService.reloadConfig(context, gitUrlInput, gitTokenInput.ifBlank { null })
+                    if (isRunning) BleGatewayService.reloadConfig(context)
                 }
             },
         )
@@ -1118,7 +996,7 @@ private fun HomeScreen() {
                         context.getString(R.string.config_imported_toast, expanded.name),
                         Toast.LENGTH_SHORT,
                     ).show()
-                    if (isRunning) BleGatewayService.reloadConfig(context, gitUrlInput, gitTokenInput.ifBlank { null })
+                    if (isRunning) BleGatewayService.reloadConfig(context)
                 }
             },
         )
@@ -1130,7 +1008,7 @@ private fun HomeScreen() {
 private enum class GatewayReadinessItem {
     HaUrl,
     HaAuth,
-    GitRepo,
+    LocalConfig,
     EnabledSensors,
 }
 
@@ -1152,18 +1030,18 @@ private fun computeGatewayReadiness(
     urlInput: String,
     tokenInput: String,
     haRefreshToken: String,
-    gitRepoConfigured: Boolean,
+    localConfigAvailable: Boolean,
     hasDraftDevices: Boolean,
     enabledSensorCount: Int,
 ): GatewayReadiness {
     val blocking = buildList {
         if (!isHaUrlReady(urlInput)) add(GatewayReadinessItem.HaUrl)
         if (tokenInput.isBlank() && haRefreshToken.isBlank()) add(GatewayReadinessItem.HaAuth)
-        if (!gitRepoConfigured && !hasDraftDevices) add(GatewayReadinessItem.GitRepo)
+        if (!localConfigAvailable && !hasDraftDevices) add(GatewayReadinessItem.LocalConfig)
     }
     val advisory = buildList {
         if (enabledSensorCount == 0) add(GatewayReadinessItem.EnabledSensors)
-        if (!gitRepoConfigured && hasDraftDevices) add(GatewayReadinessItem.GitRepo)
+        if (!localConfigAvailable && hasDraftDevices) add(GatewayReadinessItem.LocalConfig)
     }
     return GatewayReadiness(blocking, advisory)
 }
@@ -1178,11 +1056,11 @@ private fun GatewayReadinessBanner(
         when (item) {
             GatewayReadinessItem.HaUrl -> stringResource(R.string.gateway_readiness_item_ha_url)
             GatewayReadinessItem.HaAuth -> stringResource(R.string.gateway_readiness_item_ha_auth)
-            GatewayReadinessItem.GitRepo -> stringResource(R.string.gateway_readiness_item_git)
+            GatewayReadinessItem.LocalConfig -> stringResource(R.string.gateway_readiness_item_local_config)
             GatewayReadinessItem.EnabledSensors -> stringResource(R.string.gateway_readiness_item_sensors)
         }
     }
-    val showSensorsAction = GatewayReadinessItem.GitRepo in missingItems ||
+    val showSensorsAction = GatewayReadinessItem.LocalConfig in missingItems ||
         GatewayReadinessItem.EnabledSensors in missingItems
     val isBlocking = readiness.missingBlocking.isNotEmpty()
     val accentColor = if (isBlocking) {
@@ -1241,7 +1119,7 @@ private fun GatewayTabContent(
     settingsLoaded: Boolean = true,
     connState: ConnectionState,
     connectionIssue: ConnectionIssue,
-    gitRepoConfigured: Boolean,
+    localConfigAvailable: Boolean,
     hasDraftDevices: Boolean,
     enabledSensorCount: Int,
     onGoToSensorsTab: () -> Unit,
@@ -1531,7 +1409,7 @@ private fun GatewayTabContent(
             urlInput = urlInput,
             tokenInput = tokenInput,
             haRefreshToken = haRefreshToken,
-            gitRepoConfigured = gitRepoConfigured,
+            localConfigAvailable = localConfigAvailable,
             hasDraftDevices = hasDraftDevices,
             enabledSensorCount = enabledSensorCount,
         )
@@ -1750,9 +1628,7 @@ private fun TuyaCloudSettingsSection(
 
 @Composable
 private fun LocalConfigSection(
-    enabled: Boolean,
     onImport: () -> Unit,
-    onUseGitConfig: () -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1764,26 +1640,17 @@ private fun LocalConfigSection(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "Configuration source",
+                text = "Local configuration",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = if (enabled) {
-                    "Local encrypted config.yaml is active. HassBle reads it from private app storage; GitHub is not contacted for device configuration."
-                } else {
-                    "Import config.yaml from your phone to use a private, encrypted local copy without GitHub."
-                },
+                text = "HassBle reads only the encrypted config.yaml stored in this app. There is no remote configuration source.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp,
             )
             Button(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
-                Text(if (enabled) "Import updated config.yaml" else "Import local config.yaml")
-            }
-            if (enabled) {
-                TextButton(onClick = onUseGitConfig, modifier = Modifier.fillMaxWidth()) {
-                    Text("Switch back to GitHub configuration")
-                }
+                Text("Import or replace local config.yaml")
             }
         }
     }
@@ -1803,21 +1670,11 @@ private fun SensorsTabContent(
     sensorLastValues: List<SensorLastValue>,
     deviceLinkStatuses: List<DeviceLinkStatus>,
     advertisingDeviceIds: Set<String> = emptySet(),
-    gitRepoInput: String,
-    gitBranchInput: String,
-    gitTokenInput: String,
-    localConfigEnabled: Boolean,
     onImportLocalConfig: () -> Unit,
-    onUseGitConfig: () -> Unit,
     deviceSearchText: String = "",
     onDeviceSearchChange: (String) -> Unit = {},
     draftDeviceCount: Int = 0,
     draftDeviceIds: Set<String> = emptySet(),
-    cacheSavedAtMs: Long? = null,
-    usingCachedConfig: Boolean = false,
-    onGitRepoChange: (String) -> Unit,
-    onGitBranchChange: (String) -> Unit,
-    onGitTokenChange: (String) -> Unit,
     onReloadConfig: () -> Unit,
     onImportTemplate: () -> Unit,
     onAddObd: () -> Unit,
@@ -1860,22 +1717,8 @@ private fun SensorsTabContent(
     ) {
         item {
             LocalConfigSection(
-                enabled = localConfigEnabled,
                 onImport = onImportLocalConfig,
-                onUseGitConfig = onUseGitConfig,
             )
-        }
-        if (!localConfigEnabled) {
-            item {
-                GitConfigSection(
-                    repoInput = gitRepoInput,
-                    branchInput = gitBranchInput,
-                    tokenInput = gitTokenInput,
-                    onRepoChange = onGitRepoChange,
-                    onBranchChange = onGitBranchChange,
-                    onTokenChange = onGitTokenChange,
-                )
-            }
         }
         item {
             ConfigToolsRow(
@@ -2004,15 +1847,6 @@ private fun SensorsTabContent(
             }
         }
 
-        if (usingCachedConfig) {
-            item {
-                val ctx = LocalContext.current
-                val cacheText = cacheSavedAtMs?.let {
-                    stringResource(R.string.config_cache_banner_with_time, formatLastRefreshed(ctx, it))
-                } ?: stringResource(R.string.config_cache_banner)
-                WarningBanner(text = cacheText)
-            }
-        }
 
         if (configError != null && loadedConfig != null) {
             item { WarningBanner(text = configError) }
@@ -4018,123 +3852,3 @@ private fun validateHaUrl(context: Context, url: String): String? {
     return null
 }
 
-private fun formatLastRefreshed(context: Context, timestamp: Long): String {
-    if (timestamp <= 0L) return context.getString(R.string.time_no_record)
-    val diffMs = System.currentTimeMillis() - timestamp
-    if (diffMs < 0) return context.getString(R.string.time_just_now)
-    val diffSec = diffMs / 1000
-    if (diffSec < 60) return context.getString(R.string.time_just_now)
-    val diffMin = diffSec / 60
-    if (diffMin < 60) return context.getString(R.string.time_minutes_ago, diffMin.toInt())
-    val diffHour = diffMin / 60
-    if (diffHour < 24) return context.getString(R.string.time_hours_ago, diffHour.toInt())
-    val sdf = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
-    return sdf.format(java.util.Date(timestamp))
-}
-
-@Composable
-private fun GitConfigSection(
-    repoInput: String,
-    branchInput: String,
-    tokenInput: String,
-    onRepoChange: (String) -> Unit,
-    onBranchChange: (String) -> Unit,
-    onTokenChange: (String) -> Unit,
-) {
-    var showAdvanced by remember {
-        mutableStateOf(
-            branchInput != HassBleDefaults.DEFAULT_BRANCH || tokenInput.isNotBlank(),
-        )
-    }
-
-    LaunchedEffect(branchInput, tokenInput) {
-        if (branchInput != HassBleDefaults.DEFAULT_BRANCH || tokenInput.isNotBlank()) {
-            showAdvanced = true
-        }
-    }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Settings, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.git_config_section_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            }
-
-            OutlinedTextField(
-                value = repoInput,
-                onValueChange = onRepoChange,
-                label = { Text(stringResource(R.string.git_repo_label)) },
-                placeholder = { Text("eigger/hassble-config", color = Color.Gray, fontSize = 13.sp) },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-            )
-
-            Text(
-                text = stringResource(
-                    R.string.git_fixed_files_hint,
-                    HassBleDefaults.CONFIG_FILE,
-                    HassBleDefaults.TEMPLATES_FILE,
-                ),
-                fontSize = 11.sp,
-                color = Color.Gray,
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { showAdvanced = !showAdvanced }
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                androidx.compose.material3.Checkbox(
-                    checked = showAdvanced,
-                    onCheckedChange = { showAdvanced = it },
-                    colors = androidx.compose.material3.CheckboxDefaults.colors(
-                        checkedColor = MaterialTheme.colorScheme.primary,
-                        uncheckedColor = Color.Gray,
-                    ),
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    stringResource(R.string.git_advanced_options),
-                    color = if (showAdvanced) Color.White else Color.Gray,
-                    fontSize = 13.sp,
-                    fontWeight = if (showAdvanced) FontWeight.SemiBold else FontWeight.Normal,
-                )
-            }
-            AnimatedVisibility(
-                visible = showAdvanced,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut(),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = branchInput,
-                        onValueChange = onBranchChange,
-                        label = { Text(stringResource(R.string.git_branch_label)) },
-                        placeholder = { Text(HassBleDefaults.DEFAULT_BRANCH, color = Color.Gray, fontSize = 13.sp) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                    OutlinedTextField(
-                        value = tokenInput,
-                        onValueChange = onTokenChange,
-                        label = { Text(stringResource(R.string.git_token_optional)) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                }
-            }
-        }
-    }
-}
