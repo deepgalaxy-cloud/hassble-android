@@ -24,14 +24,24 @@ internal class AdvertisementPayloadFreshness {
         val payload: PayloadKey,
     )
 
-    private val generations = mutableMapOf<PayloadKey, Long>()
+    private data class Generation(
+        val number: Long,
+        val recordedAtMs: Long,
+    )
+
+    private val generations = mutableMapOf<PayloadKey, Generation>()
     private val deliveredGenerations = mutableMapOf<DeliveryKey, Long>()
 
     @Synchronized
-    fun record(macAddress: String, field: SourceField, identity: String): Long {
+    fun record(
+        macAddress: String,
+        field: SourceField,
+        identity: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Long {
         val key = payloadKey(macAddress, field, identity)
-        val next = (generations[key] ?: 0L) + 1L
-        generations[key] = next
+        val next = (generations[key]?.number ?: 0L) + 1L
+        generations[key] = Generation(next, nowMs)
         return next
     }
 
@@ -46,11 +56,13 @@ internal class AdvertisementPayloadFreshness {
         macAddress: String,
         field: SourceField,
         identity: String,
+        nowMs: Long = System.currentTimeMillis(),
     ): Long? {
         val key = payloadKey(macAddress, field, identity)
         val generation = generations[key] ?: return null
+        if (nowMs - generation.recordedAtMs > MAX_PENDING_AGE_MS) return null
         val consumer = DeliveryKey(deviceId, key)
-        return generation.takeIf { it > (deliveredGenerations[consumer] ?: 0L) }
+        return generation.number.takeIf { it > (deliveredGenerations[consumer] ?: 0L) }
     }
 
     @Synchronized
@@ -63,7 +75,7 @@ internal class AdvertisementPayloadFreshness {
     ) {
         val key = payloadKey(macAddress, field, identity)
         val consumer = DeliveryKey(deviceId, key)
-        val current = generations[key] ?: return
+        val current = generations[key]?.number ?: return
         if (generation <= current) {
             deliveredGenerations[consumer] = maxOf(deliveredGenerations[consumer] ?: 0L, generation)
         }
@@ -81,4 +93,8 @@ internal class AdvertisementPayloadFreshness {
 
     private fun normalizeMac(value: String) =
         value.uppercase(Locale.ROOT).replace('-', ':')
+
+    private companion object {
+        const val MAX_PENDING_AGE_MS = 60_000L
+    }
 }

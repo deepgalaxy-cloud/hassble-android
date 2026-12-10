@@ -50,6 +50,15 @@ class AdvertisementPayloadFreshnessTest {
     }
 
     @Test
+    fun `unmatched payload expires instead of becoming a late reading`() {
+        val tracker = AdvertisementPayloadFreshness()
+        tracker.record(mac, SourceField.service_data, uuid, nowMs = 1_000L)
+
+        assertEquals(1L, tracker.pending("hc0102_soil", mac, SourceField.service_data, uuid, nowMs = 60_000L))
+        assertNull(tracker.pending("hc0102_soil", mac, SourceField.service_data, uuid, nowMs = 61_001L))
+    }
+
+    @Test
     fun `each device profile consumes its own copy of a source report`() {
         val tracker = AdvertisementPayloadFreshness()
         val generation = tracker.record(mac, SourceField.service_data, uuid)
