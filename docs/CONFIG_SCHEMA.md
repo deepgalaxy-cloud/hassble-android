@@ -410,3 +410,27 @@ draft 기기는 앱에서 **Remove from app**으로 삭제 가능. 로컬 config
 intake_air_temp, ambient_temp, battery_voltage, run_time, odometer …) +
 GM 확장(gm_current_gear, gm_prnd_status, actual_torque, gm_oil_pressure,
 gm_trans_temp, gm_fuel_level_liters …). 추가는 파일에 항목만 더하면 됨.
+
+### Passive HC010-2 with a changing BLE address (1.8.17)
+
+Use this only after confirming that the manufacturer payload stays the same
+across restarts and differs from nearby units. Replace the example hex with
+the full bytes after 0x07D0 in your own ADV log. Keep your existing id, publish
+settings and sensors with exact service-data length 9. Omit match.mac.
+
+```yaml
+devices:
+  - id: hc0102_soil
+    name: Tuya HC010-2
+    source: advertisement
+    instance_mode: shared
+    match:
+      service_data_uuid: "FD50"
+      name_prefix: "TY"
+      manufacturer_id: 2000
+      manufacturer_hex_exact: "00000100aabbccddeeff00112233445566778899"
+```
+
+The entire payload must match (case insensitive). A different payload fails
+closed. Shared mode keeps the profile ID across addresses. If you retain a
+MAC it remains mandatory. This filter does not authenticate the sender.

@@ -1,17 +1,17 @@
-name: HassBle 1.8.16 Private APK
+name: HassBle 1.8.17 Private APK
 
 on:
   workflow_dispatch:
   push:
     branches:
-      - "build/hassble-1.8.16-private-2026-12-10"
+      - "diagnostic/tuya-ble-firmware-info"
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build and verify HassBle 1.8.16 private APK
+    name: Build and verify HassBle 1.8.17 private APK
     runs-on: ubuntu-latest
     steps:
       - name: Checkout diagnostic source
@@ -43,7 +43,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APK="$(find app/build/outputs/apk/private -maxdepth 1 -type f -name 'HassBle-v1.8.16-private.apk' -print -quit)"
+          APK="$(find app/build/outputs/apk/private -maxdepth 1 -type f -name 'HassBle-v1.8.17-private.apk' -print -quit)"
           test -n "$APK"
 
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -66,9 +66,9 @@ jobs:
       - name: Upload private APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: HassBle-1.8.16-private-apk
+          name: HassBle-1.8.17-private-apk
           path: |
-            app/build/outputs/apk/private/HassBle-v1.8.16-private.apk
-            app/build/outputs/apk/private/HassBle-v1.8.16-private.apk.sha256
+            app/build/outputs/apk/private/HassBle-v1.8.17-private.apk
+            app/build/outputs/apk/private/HassBle-v1.8.17-private.apk.sha256
           if-no-files-found: error
           retention-days: 30

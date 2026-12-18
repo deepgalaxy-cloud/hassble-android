@@ -182,6 +182,18 @@ object ConfigValidator {
                     uuid.equals(TUYA_BLE_V4_SERVICE_UUID, ignoreCase = true)
             } == true
 
+        device.match?.let { match ->
+            match.manufacturerHexExact?.let { hex ->
+                if (match.manufacturerId == null || !Regex("(?:[0-9a-fA-F]{2})+").matches(hex)) {
+                    issues += ValidationIssue(
+                        ValidationLevel.ERROR, device.id,
+                        message = "manufacturer_hex_exact requires manufacturer_id and complete hex byte pairs.",
+                        yamlPath = devicePath(device.id, "match.manufacturer_hex_exact"),
+                    )
+                }
+            }
+        }
+
         issues += validateGatt(device)
 
         // ── 센서 검증 ──────────────────────────────────────────────────────────

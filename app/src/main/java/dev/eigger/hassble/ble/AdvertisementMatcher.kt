@@ -15,6 +15,8 @@ object AdvertisementMatcher {
         hasServiceUuid: (String) -> Boolean,
         manufacturerPayload: (Int) -> ByteArray?,
     ): Boolean {
+        // An incomplete identity must never fall back to matching every device of the same model.
+        if (match.manufacturerHexExact != null && match.manufacturerId == null) return false
         val checks = mutableListOf<() -> Boolean>()
 
         match.mac?.let { mac ->
@@ -30,6 +32,10 @@ object AdvertisementMatcher {
             checks += {
                 val payload = manufacturerPayload(id)
                 payload != null &&
+                    (match.manufacturerHexExact?.let { exact ->
+                        exact.isNotEmpty() && exact.length == payload.size * 2 &&
+                            bytesToHex(payload).equals(exact, ignoreCase = true)
+                    } ?: true) &&
                     (match.manufacturerMinLength?.let { min -> payload.size >= min } ?: true) &&
                     (match.manufacturerHexPrefix?.let { prefix ->
                         bytesToHex(payload).startsWith(prefix, ignoreCase = true)
