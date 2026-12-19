@@ -53,7 +53,6 @@ data class MatchConfig(
     /** manufacturer payload 최소 바이트 수. Jaalee JHT: 24 */
     @SerialName("manufacturer_min_length") val manufacturerMinLength: Int? = null,
     @SerialName("name_prefix") val namePrefix: String? = null,
-    @SerialName("manufacturer_hex_exact") val manufacturerHexExact: String? = null,
 )
 
 @Serializable

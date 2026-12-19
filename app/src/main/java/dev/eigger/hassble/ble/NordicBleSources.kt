@@ -590,18 +590,6 @@ class NordicAdvertisementScanner(
             when {
                 match.mac != null ->
                     filters.add(BleScanFilter(deviceAddress = match.mac.uppercase()))
-                // Use a short nonempty hardware filter. The matcher checks the entire
-                // identity and service UUID in software, including on a changed address.
-                match.manufacturerHexExact != null && match.manufacturerId != null -> {
-                    val prefix = match.manufacturerHexExact.take(8).chunked(2)
-                        .mapNotNull { it.toIntOrNull(16)?.toByte() }.toByteArray()
-                    filters.add(BleScanFilter(
-                        manufacturerData = FilteredManufacturerData(
-                            id = match.manufacturerId,
-                            data = DataByteArray(prefix),
-                        )
-                    ))
-                }
                 match.serviceDataUuid != null ->
                     filters.add(BleScanFilter(
                         serviceData = FilteredServiceData(

@@ -129,25 +129,6 @@ class AdvertisementMatcherTest {
         )
     }
 
-    @Test
-    fun `exact manufacturer identity follows address changes and rejects other TY advertisers`() {
-        val hex = "00000100aabbccddeeff00112233445566778899"
-        val match = MatchConfig(serviceDataUuid = "FD50", namePrefix = "TY",
-            manufacturerId = 2000, manufacturerHexExact = hex.uppercase())
-        fun accepts(mac: String, data: String, rule: MatchConfig = match) =
-            AdvertisementMatcher.matches(rule, mac, "TY", { it == "FD50" },
-                { if (it == 2000) hexToBytes(data) else null })
-        val first = "AA:BB:CC:DD:EE:01"
-        val next = "AA:BB:CC:DD:EE:02"
-        assertTrue(accepts(first, hex))
-        assertTrue(accepts(next, hex))
-        assertFalse(accepts(next, hex.dropLast(2) + "98"))
-        assertFalse(accepts(next, hex + "00"))
-        assertFalse(accepts(next, hex, match.copy(mac = first)))
-        assertFalse(accepts(next, hex, match.copy(manufacturerId = null)))
-        assertFalse(accepts(next, hex, match.copy(serviceDataUuid = "FFFF")))
-    }
-
     private fun hexToBytes(hex: String): ByteArray =
         ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
 }
